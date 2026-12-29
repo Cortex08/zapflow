@@ -37,11 +37,12 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       CRM_TOKEN: ${CRM_TOKEN:-}
       BACKUP_DIR: /backups
-      # Domínio fixo (meuzapflow.tech): lidos pelo "proxy"/"proxy-acme" abaixo pra gerar
-      # automaticamente o certificado HTTPS e rotear esse domínio pra este container.
-      VIRTUAL_HOST: ${PANEL_DOMAIN:-meuzapflow.tech}
+      # Domínio fixo (meuzapflow.tech) + qualquer subdomínio de empresa (*.meuzapflow.tech):
+      # lidos pelo "proxy"/"proxy-acme" abaixo pra gerar automaticamente o certificado HTTPS
+      # (incluindo o coringa) e rotear esses domínios pra este container.
+      VIRTUAL_HOST: ${PANEL_DOMAIN:-meuzapflow.tech},*.${PANEL_DOMAIN:-meuzapflow.tech}
       VIRTUAL_PORT: "3000"
-      LETSENCRYPT_HOST: ${PANEL_DOMAIN:-meuzapflow.tech}
+      LETSENCRYPT_HOST: ${PANEL_DOMAIN:-meuzapflow.tech},*.${PANEL_DOMAIN:-meuzapflow.tech}
       LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-eloagencyy@gmail.com}
     volumes:
       - zapflow_data:/data
@@ -80,6 +81,15 @@ services:
     environment:
       DEFAULT_EMAIL: ${LETSENCRYPT_EMAIL:-eloagencyy@gmail.com}
       NGINX_PROXY_CONTAINER: zapflow_proxy
+      # Desafio DNS-01 em vez do HTTP-01 padrão: é o único jeito de emitir um certificado
+      # coringa (*.meuzapflow.tech), já que o HTTP-01 só valida domínios exatos (um por um).
+      # A API da Hostinger (dns_hostinger, nativa do acme.sh) cria/apaga sozinha o registro
+      # TXT de validação a cada emissão/renovação — token em HOSTINGER_DNS_TOKEN (.env).
+      ACME_CHALLENGE: DNS-01
+      ACMESH_DNS_API_CONFIG: |
+        DNS_API: dns_hostinger
+        DNS_SLEEP: 120
+        HOSTINGER_Token: ${HOSTINGER_DNS_TOKEN:?defina HOSTINGER_DNS_TOKEN no .env (token de API da Hostinger com permissão de DNS)}
     volumes_from:
       - proxy
     volumes:

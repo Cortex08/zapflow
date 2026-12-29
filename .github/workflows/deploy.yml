@@ -12,6 +12,9 @@ name: Deploy ZapFlow
 #   IG_API_KEY          - idem
 #   POSTGRES_PASSWORD   - idem
 #   CRM_TOKEN           - idem (pode deixar em branco se não usa)
+#   HOSTINGER_DNS_TOKEN - token de API da Hostinger com permissão de DNS (gerado à parte do
+#                         HOSTINGER_API_KEY acima); usado pelo proxy-acme pra emitir o
+#                         certificado HTTPS coringa (*.meuzapflow.tech)
 
 on:
   push:
@@ -83,3 +86,4 @@ jobs:
             IG_API_KEY=${{ secrets.IG_API_KEY }}
             POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
             CRM_TOKEN=${{ secrets.CRM_TOKEN }}
+            HOSTINGER_DNS_TOKEN=${{ secrets.HOSTINGER_DNS_TOKEN }}
