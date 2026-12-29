@@ -164,6 +164,10 @@ const TITLES = { resultados: ['Resultados', 'Do primeiro contato ao contrato'], 
 
 const HASH_OF = { settings: 'configuracoes' }, PAGE_OF = { configuracoes: 'settings' };
 function go(page, params = {}) {
+  // sair do Atendimento pelo menu lateral (não só trocando de conversa, que já tratava isso em
+  // at-open/at-voltar) deixava a gravação de áudio rodando escondida — o microfone continuava
+  // ligado em segundo plano mesmo depois de navegar pra outra tela (bug corrigido em dez/2026)
+  if (S.atRec && page !== S.page) atMicParar(true);
   if (!canSee(page)) page = S.role === 'admin' ? 'dashboard' : 'atendimento';
   Object.assign(S, params); S.page = page;
   try { history.replaceState(null, '', '#' + (HASH_OF[page] || page)); } catch {}  // #settings é reservado pelo claude.ai
@@ -201,11 +205,20 @@ function pintarAbas() {
   el.hidden = false;
   el.innerHTML = tabs.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-act="tab" data-id="${k}" data-page="${S.page}">${l}</button>`).join('');
 }
+// refreshUnread() é chamada de vários lugares, às vezes em sequência rápida (troca de aba,
+// evento SSE, polling de 15s) — sem nenhuma proteção contra ordem de chegada, uma chamada mais
+// velha que demorasse mais pra responder (rede lenta nesse instante) podia voltar DEPOIS de
+// uma chamada mais nova já ter atualizado o badge/alerta de SLA, sobrescrevendo com dado
+// desatualizado (ex.: voltava a mostrar "sem mensagem não lida" por um tempo mesmo já tendo
+// chegado mensagem nova). Agora cada chamada carimba um número de sequência e só aplica o
+// resultado se ainda for a chamada mais recente em andamento (bug corrigido em dez/2026).
+let _ruSeq = 0;
 async function refreshUnread() {
-  api('/atendimento/contagem').then(c => { atBadge(c); checarSla(c); }).catch(() => {});
+  const seq = ++_ruSeq;
+  api('/atendimento/contagem').then(c => { if (seq !== _ruSeq) return; atBadge(c); checarSla(c); }).catch(() => {});
   checarDisco();
   pintarMotor();
-  try { const c = await api('/conversations'); S.unread = c.reduce((a, x) => a + (x.unread || 0), 0); const el = $('#nav [data-page="inbox"] .cnt'); if (el) { el.textContent = S.unread; el.hidden = !S.unread; } } catch {}
+  try { const c = await api('/conversations'); if (seq !== _ruSeq) return; S.unread = c.reduce((a, x) => a + (x.unread || 0), 0); const el = $('#nav [data-page="inbox"] .cnt'); if (el) { el.textContent = S.unread; el.hidden = !S.unread; } } catch {}
 }
 
 // Espaço em disco: o Docker usa o mesmo disco do Windows. Quando enche, os containers caem
@@ -1117,17 +1130,32 @@ PAGES.atendimento = async () => {
 };
 AFTER.atendimento = () => { $('#atq').oninput = e => { S.atQ = e.target.value; atDrawList(); }; hscroll($('#attabs')); atRefresh(); if (S.atSel) atLoad(true); };
 /* fileiras com overflow-x (como as abas Fila/Em atendimento/Com a IA): dá pra arrastar
-   com o mouse e a roda do mouse também rola pro lado (sem isso só dava pra ver a 1ª e a última). */
+   com o mouse e a roda do mouse também rola pro lado (sem isso só dava pra ver a 1ª e a última).
+   A tela de Atendimento recria o #attabs do zero a cada visita (innerHTML da página inteira),
+   então hscroll() era chamada de novo pra um elemento NOVO (sem o "_hs" do antigo) — e os
+   listeners de 'pointermove'/'pointerup' registrados em `window` (não no elemento) nunca eram
+   removidos quando o elemento antigo morria: a cada visita à tela sobravam mais dois listeners
+   globais presos num elemento órfão, piorando a cada ida e volta na navegação (bug corrigido em
+   dez/2026). Agora o pointermove/pointerup fica UMA VEZ só, fora da função, operando sobre uma
+   referência ao elemento "ativo" no momento — e o ResizeObserver antigo é desconectado antes de
+   criar um novo. */
+let _hsAtivo = null;
+window.addEventListener('pointermove', e => {
+  if (!_hsAtivo) return; const dx = e.clientX - _hsAtivo.sx; if (Math.abs(dx) > 3) _hsAtivo.moved = true; _hsAtivo.el.scrollLeft = _hsAtivo.sl - dx;
+});
+window.addEventListener('pointerup', () => { if (_hsAtivo) _hsAtivo.down = false; });
 function hscroll(el) {
-  if (!el || el._hs) return; el._hs = true;
-  el.addEventListener('wheel', e => { if (el.scrollWidth <= el.clientWidth) return; if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-  let down = false, moved = false, sx = 0, sl = 0;
-  el.addEventListener('pointerdown', e => { down = true; moved = false; sx = e.clientX; sl = el.scrollLeft; });
-  window.addEventListener('pointermove', e => { if (!down) return; const dx = e.clientX - sx; if (Math.abs(dx) > 3) moved = true; el.scrollLeft = sl - dx; });
-  window.addEventListener('pointerup', () => { down = false; });
-  el.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  if (!el) return;
+  if (el._hsRO) el._hsRO.disconnect();   // elemento reaproveitado (mesmo id, DOM recriado): tira o observer antigo antes de criar outro
   const upd = () => el.classList.toggle('semmais', el.scrollWidth <= el.clientWidth + 2 || el.scrollLeft + el.clientWidth >= el.scrollWidth - 2);
-  el.addEventListener('scroll', upd); new ResizeObserver(upd).observe(el); setTimeout(upd, 50);
+  el._hsRO = new ResizeObserver(upd); el._hsRO.observe(el);
+  setTimeout(upd, 50);
+  if (el._hs) return; el._hs = true;   // listeners do próprio elemento: só uma vez por elemento mesmo
+  el.addEventListener('wheel', e => { if (el.scrollWidth <= el.clientWidth) return; if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+  const estado = { el, down: false, moved: false, sx: 0, sl: 0 };
+  el.addEventListener('pointerdown', e => { estado.down = true; estado.moved = false; estado.sx = e.clientX; estado.sl = el.scrollLeft; _hsAtivo = estado; });
+  el.addEventListener('click', e => { if (estado.moved) { e.stopPropagation(); e.preventDefault(); estado.moved = false; } }, true);
+  el.addEventListener('scroll', upd);
 }
 const atRefresh = guard(async () => {
   const d = await api('/atendimento?aba=' + S.atAba); if (S.page !== 'atendimento') return; S.atRows = d.rows;
@@ -1740,7 +1768,11 @@ const iaBubble = m => {
   let corpo = fmtWA(m.content);
   if (m.role === 'user' && m.anexo) {
     const nome = m.anexo.tipo === 'audio' ? 'mic' : m.anexo.tipo === 'foto' ? 'image' : 'file';
-    const img = m.anexo.tipo === 'foto' && m.anexo.url ? `<img class="fotoMsg" src="${m.anexo.url}" alt="foto enviada">` : `<div class="anexoChip">${ic(nome, 'sm')} ${esc(m.anexo.nome || 'anexo')}</div>`;
+    // esc() aqui também, por consistência com o resto do bloco (m.anexo.nome já usa esc()
+    // logo abaixo) — hoje a url vem só de um data URI gerado no próprio navegador, não dá
+    // pra injetar nada por aqui, mas fica inconsistente e frágil deixar de escapar um atributo
+    // HTML só porque "não dá pra explorar hoje" (bug corrigido em dez/2026)
+    const img = m.anexo.tipo === 'foto' && m.anexo.url ? `<img class="fotoMsg" src="${esc(m.anexo.url)}" alt="foto enviada">` : `<div class="anexoChip">${ic(nome, 'sm')} ${esc(m.anexo.nome || 'anexo')}</div>`;
     corpo = img + (soAnexo(m) ? '' : `<div>${fmtWA(m.content)}</div>`);
   }
   return `<div class="bub ${m.role === 'user' ? 'in' : 'out'}">${corpo}${m.extra ? `<small>${esc(m.extra)}</small>` : ''}</div>`;

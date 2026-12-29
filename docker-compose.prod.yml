@@ -22,7 +22,12 @@ services:
       IG_API_KEY: ${IG_API_KEY:?defina IG_API_KEY no .env}
       MSN_URL: http://msn:8091
       MSN_API_KEY: ${MSN_API_KEY:-${IG_API_KEY}}
-      OLLAMA_URL: http://ollama:11434
+      # OLLAMA_URL de propósito NÃO é definida aqui: o serviço "ollama" só existe no
+      # docker-compose.yml de desenvolvimento, nunca foi incluído neste arquivo de produção.
+      # Apontar pra "http://ollama:11434" aqui fazia qualquer recurso de IA local em produção
+      # falhar silenciosamente (DNS nem resolve esse host no ambiente de prod), sem nenhum aviso
+      # — se um dia a Estela/ZapFlow rodar IA local em produção de verdade, é só subir o serviço
+      # ollama de novo NESTE arquivo e então reativar a variável (bug corrigido em dez/2026).
       WHISPER_URL: http://whisper:9000
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       CRM_TOKEN: ${CRM_TOKEN:-}
@@ -36,6 +41,7 @@ services:
 
   whisper:
     image: ${WHISPER_IMAGE:-onerahmet/openai-whisper-asr-webservice:latest}
+    pull_policy: always
     container_name: zapflow_whisper
     restart: unless-stopped
     environment:
@@ -58,6 +64,7 @@ services:
 
   evolution:
     image: ${EVOLUTION_IMAGE:-evoapicloud/evolution-api:latest}
+    pull_policy: always
     container_name: evolution_api
     restart: unless-stopped
     ports:

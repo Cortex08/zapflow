@@ -67,7 +67,16 @@ POST('/api/login', async ({ body, ip, remoto }) => {
   tries.delete(ip); run('UPDATE users SET last_login=? WHERE id=?', Date.now(), u.id);
   return { token: signToken(u.username), user: u.username, nome: u.nome || u.username, role: u.role || 'admin', avatar_url: u.avatar_url || '' };
 }, { open: true });
-GET('/api/health', () => ({ ok: true, version: VERSION }), { open: true });
+// antes isso sempre respondia {ok:true} sem checar nada de verdade — e o HEALTHCHECK do
+// Dockerfile só olha o código HTTP (`wget ... || exit 1`), não o corpo da resposta, então nem
+// bastaria devolver {ok:false} com status 200: o Docker continuaria achando o container
+// saudável mesmo com o banco travado/inacessível (o que ajudou o incidente da chave da
+// Evolution em dez/2026 a passar batido por mais tempo do que devia). Por isso agora, além de
+// testar uma query real no SQLite, responde com status 500 quando falha.
+GET('/api/health', () => {
+  try { q1('SELECT 1 x'); } catch (e) { bad('banco de dados indisponível: ' + e.message, 500); }
+  return { ok: true, version: VERSION };
+}, { open: true });
 GET('/api/me', ({ user, me }) => ({ user, nome: me.nome || user, role: me.role || 'admin', avatar_url: me.avatar_url || '' }));
 // lista pública (sem login) para a telinha "quem está atendendo?" estilo Netflix, antes do
 // usuário digitar usuário/senha — só o que pode aparecer num perfil, nada sensível.
@@ -442,20 +451,25 @@ DEL('/api/users/:id', ({ params, user }) => {
 // base sem LIMIT: a lista normal (Conversas) corta nas 200 mais recentes por desempenho,
 // mas uma busca (Ctrl+K, ou ?q=) tem que achar conversa antiga também — nunca dá pra cortar
 // por data e procurar por nome/telefone ao mesmo tempo, senão a conversa some da busca.
-const CONVERSAS_SQL = `
+const CONVERSAS_SQL = (filtroIns = '') => `
   SELECT b.instance_id, ins.label instance_label, ins.channel channel, b.phone, b.last_ts, b.unread,
     (SELECT text FROM inbox x WHERE x.instance_id=b.instance_id AND x.phone=b.phone ORDER BY ts DESC,id DESC LIMIT 1) last_text,
     (SELECT direction FROM inbox x WHERE x.instance_id=b.instance_id AND x.phone=b.phone ORDER BY ts DESC,id DESC LIMIT 1) last_dir,
     COALESCE((SELECT name FROM inbox x WHERE x.instance_id=b.instance_id AND x.phone=b.phone AND name<>'' ORDER BY ts DESC LIMIT 1),(SELECT name FROM contacts c WHERE substr(c.phone,-8)=substr(b.phone,-8) AND name<>'' LIMIT 1),'') name
   FROM (SELECT instance_id, phone, MAX(ts) last_ts, SUM(CASE WHEN direction='in' AND read=0 THEN 1 ELSE 0 END) unread, SUM(direction='in') ins_n FROM inbox GROUP BY instance_id, phone HAVING ins_n>0) b
-  JOIN instances ins ON ins.id=b.instance_id AND ins.channel<>'simulado' ORDER BY b.last_ts DESC`;
+  JOIN instances ins ON ins.id=b.instance_id AND ins.channel<>'simulado' ${filtroIns} ORDER BY b.last_ts DESC`;
 GET('/api/conversations', ({ me, query }) => {
   const permitidas = instsPermitidas(me);
+  // o LIMIT 200 tem que vir DEPOIS de restringir por instância permitida, não antes: filtrando
+  // só depois do LIMIT, um atendente restrito a uma conexão menos movimentada podia ver a tela
+  // de Conversas vazia mesmo tendo mensagem de verdade sem resposta — as 200 mais recentes do
+  // sistema inteiro já estavam todas tomadas por outras conexões antes do filtro rodar
+  // (bug corrigido em dez/2026)
+  const filtroIns = permitidas ? `AND b.instance_id IN (${[...permitidas].join(',')})` : '';
   const termo = String(query.q || '').trim();
-  if (!termo) return q(CONVERSAS_SQL + ' LIMIT 200').filter(r => !permitidas || permitidas.has(r.instance_id));
+  if (!termo) return q(CONVERSAS_SQL(filtroIns) + ' LIMIT 200');
   const termoMin = termo.toLowerCase(), digitos = termo.replace(/\D/g, '');
-  return q(CONVERSAS_SQL)
-    .filter(r => !permitidas || permitidas.has(r.instance_id))
+  return q(CONVERSAS_SQL(filtroIns))
     .filter(r => (r.name || '').toLowerCase().includes(termoMin) || (digitos.length >= 3 && r.phone.includes(digitos)))
     .slice(0, 30);
 });
@@ -625,8 +639,13 @@ POST('/api/atendimento/:iid/:phone/importar-historico', async ({ req, params, qu
 }, { raw: true });
 // Libera todas as conversas de uma vez: um humano assumindo uma conversa deixava a IA muda
 // por 30 dias (e quase ninguém clicava em "Finalizar"), então a IA parava de responder.
-POST('/api/atendimento/devolver-ia-todas', ({ user }) => {
-  const rows = q("SELECT instance_id,phone FROM atendimentos WHERE status='em_atendimento'");
+POST('/api/atendimento/devolver-ia-todas', ({ user, me }) => {
+  // "devolver todas pra IA" não podia devolver conversa de conexão que o atendente restrito
+  // nem tem acesso — um atendente de uma só conexão estava conseguindo mexer no atendimento de
+  // números de outras equipes/clientes com um único clique (bug corrigido em dez/2026)
+  const permitidas = instsPermitidas(me);
+  let rows = q("SELECT instance_id,phone FROM atendimentos WHERE status='em_atendimento'");
+  if (permitidas) rows = rows.filter(r => permitidas.has(+r.instance_id));
   for (const r of rows) at.devolverIa(r.instance_id, r.phone, user || 'admin');
   if (rows.length) log('info', 'atendimento', `${rows.length} conversa(s) devolvidas à IA`);
   emit({ type: 'atendimento' }); emit({ type: 'ia' });
@@ -816,16 +835,22 @@ POST('/api/media/:id/transcrever', async ({ params }) => {
   try { run("UPDATE inbox SET text=? WHERE media_id=? AND direction='in'", '🎤 ' + texto, m.id); emit({ type: 'inbox' }); } catch {}
   return { texto };
 });
-GET('/api/ia/sugestoes', () => ia.sugestoes());
+// estas 5 rotas de IA (listas e estado por conversa) ficavam sem filtro nenhum de acesso —
+// um atendente restrito a um número conseguia ver/pausar/retomar a IA de QUALQUER outro número
+// só sabendo o iid/phone (ou vendo tudo na lista), mesmo não tendo acesso àquela conexão. As de
+// aprovar/descartar sugestão já tinham o filtro (via sugAcesso); faltava nas outras (bug
+// corrigido em dez/2026).
+const filtraPermitidas = (rows, me) => { const p = instsPermitidas(me); return p ? rows.filter(r => p.has(+r.instance_id)) : rows; };
+GET('/api/ia/sugestoes', ({ me }) => filtraPermitidas(ia.sugestoes(), me));
 // atendente só mexe em sugestão de número a que tem acesso (antes dava pra aprovar/descartar
 // a de qualquer número sabendo o id)
 const sugAcesso = (id, me) => { const s = q1('SELECT instance_id FROM ia_sugestoes WHERE id=?', id); if (s) getInstAcesso(s.instance_id, me); };
 POST('/api/ia/sugestoes/:id/aprovar', ({ params, body, user, me }) => { sugAcesso(+params.id, me); return iaWrap(() => ia.aprovar(+params.id, body.texto, user)); });
 POST('/api/ia/sugestoes/:id/descartar', ({ params, me }) => { sugAcesso(+params.id, me); return ia.descartar(+params.id); });
-GET('/api/ia/conversas', () => ia.conversasIa());
-GET('/api/ia/conversas/:iid/:phone', ({ params }) => ia.iaState(+params.iid, params.phone));
-POST('/api/ia/conversas/:iid/:phone/pausar', ({ params, body }) => { ia.pausar(+params.iid, params.phone, Math.min(720, Math.max(1, +body.horas || 24))); return ia.iaState(+params.iid, params.phone); });
-POST('/api/ia/conversas/:iid/:phone/retomar', ({ params }) => { ia.retomar(+params.iid, params.phone, true); return ia.iaState(+params.iid, params.phone); });
+GET('/api/ia/conversas', ({ me }) => filtraPermitidas(ia.conversasIa(), me));
+GET('/api/ia/conversas/:iid/:phone', ({ params, me }) => { getInstAcesso(+params.iid, me); return ia.iaState(+params.iid, params.phone); });
+POST('/api/ia/conversas/:iid/:phone/pausar', ({ params, body, me }) => { getInstAcesso(+params.iid, me); ia.pausar(+params.iid, params.phone, Math.min(720, Math.max(1, +body.horas || 24))); return ia.iaState(+params.iid, params.phone); });
+POST('/api/ia/conversas/:iid/:phone/retomar', ({ params, me }) => { getInstAcesso(+params.iid, me); ia.retomar(+params.iid, params.phone, true); return ia.iaState(+params.iid, params.phone); });
 
 /* ---------- Instagram (não oficial) ---------- */
 const igInst = id => { const i = need(getInst(id), 'Conta não encontrada'); if (i.channel !== 'instagram') bad('Essa conexão não é do Instagram', 400); return i; };
