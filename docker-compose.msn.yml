@@ -1,0 +1,19 @@
+# Messenger NÃO OFICIAL (API privada do Facebook) — serviço extra.
+#
+# Fica em um arquivo separado de propósito: se a construção deste serviço falhar
+# (sem internet, por exemplo), o WhatsApp/Instagram/IA continuam funcionando.
+# Para usar o Messenger, suba com os dois arquivos:
+#   docker compose -f docker-compose.yml -f docker-compose.msn.yml up -d --build
+services:
+  msn:
+    build: ./msn
+    container_name: zapflow_msn
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      MSN_API_KEY: ${MSN_API_KEY:-${IG_API_KEY}}
+    volumes:
+      - msn_data:/data/msn                           # sessões das contas (mantém logado)
+
+volumes:
+  msn_data:

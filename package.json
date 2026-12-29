@@ -1,0 +1,15 @@
+{
+  "name": "zapflow",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ZapFlow - Disparos em massa e multi-instancias com Evolution API integrada",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "mock": "node dev/mock-evolution.js",
+    "test": "node dev/smoke-test.js"
+  },
+  "engines": { "node": ">=22.5" }
+}

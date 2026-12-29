@@ -1,0 +1,85 @@
+name: Deploy ZapFlow
+
+# Roda sozinho toda vez que o código muda na branch principal.
+# 1) builda as imagens do zapflow e do ig e publica no GitHub Container Registry (ghcr.io)
+# 2) manda a Hostinger buscar as imagens novas e recriar os containers no VPS (Docker Manager)
+#
+# Configuração única necessária (Settings > Secrets and variables > Actions, no repositório):
+#   HOSTINGER_API_KEY   - token criado em hPanel > Configurações da conta > API
+#   EVOLUTION_API_KEY   - mesma chave que já está em /opt/zapflow/.env no VPS
+#   ADMIN_USER          - idem
+#   ADMIN_PASS          - idem
+#   IG_API_KEY          - idem
+#   POSTGRES_PASSWORD   - idem
+#   CRM_TOKEN           - idem (pode deixar em branco se não usa)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+env:
+  REGISTRY: ghcr.io
+  ZAPFLOW_IMAGE: ghcr.io/cortex08/zapflow:latest
+  IG_IMAGE: ghcr.io/cortex08/zapflow-ig:latest
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login no GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build e publica imagem do ZapFlow (app principal)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ env.ZAPFLOW_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build e publica imagem do serviço de Instagram
+        uses: docker/build-push-action@v5
+        with:
+          context: ./ig
+          file: ./ig/Dockerfile
+          push: true
+          tags: ${{ env.IG_IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Atualiza o projeto no VPS (Hostinger Docker Manager)
+        uses: hostinger/deploy-on-vps@v2
+        with:
+          api-key: ${{ secrets.HOSTINGER_API_KEY }}
+          virtual-machine: "2317343"
+          project-name: zapflow
+          docker-compose-path: docker-compose.prod.yml
+          environment-variables: |
+            ZAPFLOW_IMAGE=${{ env.ZAPFLOW_IMAGE }}
+            IG_IMAGE=${{ env.IG_IMAGE }}
+            EVOLUTION_API_KEY=${{ secrets.EVOLUTION_API_KEY }}
+            ADMIN_USER=${{ secrets.ADMIN_USER }}
+            ADMIN_PASS=${{ secrets.ADMIN_PASS }}
+            IG_API_KEY=${{ secrets.IG_API_KEY }}
+            POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+            CRM_TOKEN=${{ secrets.CRM_TOKEN }}

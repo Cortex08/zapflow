@@ -1,0 +1,705 @@
+/* ZapFlow — painel de operação em preto, com detalhes de prata e superfícies de vidro.
+   A ideia: chassi escuro (--void), trilho de aço escovado (--smoke) e painéis de vidro
+   fumê flutuando por cima (--glass). A cor verde/vermelha/âmbar NÃO decora: ela só
+   informa estado (online, erro, aviso). O que é "ação" é prata. */
+:root{
+  /* chassi e vidro */
+  --void:#050507; --smoke:#09090c;
+  --glass:rgba(255,255,255,.045); --glass-2:rgba(255,255,255,.082); --glass-3:rgba(255,255,255,.13);
+  --edge:rgba(255,255,255,.10); --edge-2:rgba(255,255,255,.19); --lit:rgba(255,255,255,.55);
+  /* campo de formulário (input/select/textarea) — escurece o vidro pra parecer "afundado" */
+  --field:rgba(0,0,0,.34); --field-2:rgba(0,0,0,.5);
+  /* barra de cima (sticky), com leve transparência sobre o conteúdo que rola por baixo */
+  --topbar:rgba(5,5,7,.72);
+  /* prata */
+  --silver:#e7e9ed; --silver-2:#9ba1aa; --silver-3:#636971;
+  --chrome:linear-gradient(180deg,#fbfbfc 0%,#d8dbe0 46%,#b3b8c0 100%);
+  --chrome-ink:#0a0a0c;
+  /* estado (cor = informação, nunca decoração) */
+  --ok:#31d183; --ok-2:#1fa968; --ok-soft:rgba(49,209,131,.13); --ok-line:rgba(49,209,131,.34);
+  --warn:#e5ac4c; --warn-soft:rgba(229,172,76,.12); --warn-line:rgba(229,172,76,.36);
+  --bad:#ff5f6d; --bad-soft:rgba(255,95,109,.12); --bad-line:rgba(255,95,109,.38);
+  /* nomes antigos (o app inteiro usa estes nomes) */
+  --bg:var(--void); --bg2:var(--smoke); --panel:var(--glass); --panel2:var(--glass-2);
+  --line:var(--edge); --line2:var(--edge-2);
+  --fg:var(--silver); --mut:var(--silver-2); --dim:var(--silver-3);
+  --g:var(--ok); --g2:var(--ok-2); --gsoft:var(--ok-soft); --gline:var(--ok-line);
+  --info:#8ec7ff;
+  --f-display:'Bricolage Grotesque','Segoe UI',system-ui,sans-serif;
+  --f-body:'Geist','Segoe UI',system-ui,-apple-system,sans-serif;
+  --f-mono:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r:10px; --blur:blur(22px) saturate(150%);
+  color-scheme:dark;
+}
+/* tema claro, opcional — alternado pelo botão de sol/lua na barra lateral (fica salvo
+   por navegador). Mesma estrutura visual, só troca o chassi escuro pelo branco. */
+html[data-theme="light"]{
+  --void:#f3f4f7; --smoke:#ffffff;
+  --glass:rgba(10,14,22,.035); --glass-2:rgba(10,14,22,.065); --glass-3:rgba(10,14,22,.1);
+  --edge:rgba(10,14,22,.11); --edge-2:rgba(10,14,22,.2); --lit:rgba(10,14,22,.45);
+  --silver:#14161b; --silver-2:#565c67; --silver-3:#8992a0;
+  --chrome:linear-gradient(180deg,#22252c 0%,#34373f 46%,#484b54 100%);
+  --chrome-ink:#f6f7f9;
+  /* no claro, um campo "afundado" em preto fica sujo/ilegível — usa um tom claro em vez disso */
+  --field:rgba(10,14,22,.04); --field-2:rgba(10,14,22,.065);
+  /* idem pra barra de cima — senão fica uma mancha escura colada num fundo claro */
+  --topbar:rgba(243,244,247,.74);
+  /* o azul claro (--info) usado no escuro quase some num fundo branco — escurece pro claro */
+  --info:#1766cf;
+  color-scheme:light;
+}
+html[data-theme="light"] body{
+  background:
+    radial-gradient(1100px 620px at 82% -12%,rgba(10,14,22,.035),transparent 62%),
+    radial-gradient(880px 520px at 4% -6%,rgba(10,14,22,.02),transparent 60%),
+    var(--void);
+}
+html[data-theme="light"] body::after{opacity:.015}
+html[data-theme="light"] ::selection{background:rgba(10,14,22,.16);color:var(--chrome-ink)}
+html[data-theme="light"] :focus-visible{outline-color:rgba(10,14,22,.55)}
+html[data-theme="light"] .nav a.on{color:#fff;background:linear-gradient(90deg,#20232a,#3a3d46);border-color:rgba(10,14,22,.22)}
+html[data-theme="light"] .nav a.on .ico,html[data-theme="light"] .nav a .cnt{color:#fff}
+html[data-theme="light"] .tabs button.on{color:var(--chrome-ink)}
+html[data-theme="light"] .chip.on{color:#fff;background:#262a31;border-color:#262a31}
+html[data-theme="light"] .kpi.hero .v{color:var(--chrome-ink)}
+html[data-theme="light"] .cmdk .list button:hover,html[data-theme="light"] .cmdk .list button.on{background:rgba(10,14,22,.08);color:var(--chrome-ink)}
+html[data-theme="light"] .seg button.on{background:#262a31;color:#fff;box-shadow:none}
+html[data-theme="light"] .attabs button.on{background:#262a31;color:#fff}
+html[data-theme="light"] .bub.out{background:linear-gradient(180deg,#eef6ff,#dcebfe);color:#0b2a4a}
+html[data-theme="light"] .bub.in{background:rgba(10,14,22,.045)}
+html[data-theme="light"] .btn.pri:hover{background:linear-gradient(180deg,#2c2f37,#3c3f48 46%,#53565f)}
+
+/* modo alto contraste / fonte maior — botão de acessibilidade na barra lateral, independente do
+   tema claro/escuro (os dois ligados juntos também funcionam). Aumenta o corpo do texto, escurece
+   menos as cores "apagadas" (hint/mut/dim viravam quase ilegíveis pra quem enxerga menos) e deixa
+   bordas e foco bem mais visíveis. */
+html.acessivel body{font-size:16px}
+html.acessivel .hint{font-size:14px}
+html.acessivel h3,html.acessivel .card h3{font-size:17px}
+html.acessivel{--silver-2:var(--silver);--silver-3:var(--silver-2)}
+html.acessivel{--edge:var(--edge-2);--edge-2:var(--lit)}
+html.acessivel :focus-visible{outline-width:3px;outline-color:#ffd94c}
+html[data-theme="light"].acessivel :focus-visible{outline-color:#8a5b00}
+html.acessivel .btn{border-width:2px}
+html.acessivel .pill,html.acessivel .tag{border-width:1.5px;font-weight:700}
+.btn.icon.ghost.on{border-color:var(--warn);color:var(--warn)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;color:var(--fg);font:14px/1.5 var(--f-body);-webkit-font-smoothing:antialiased;
+  background:
+    radial-gradient(1100px 620px at 82% -12%,rgba(255,255,255,.055),transparent 62%),
+    radial-gradient(880px 520px at 4% -6%,rgba(255,255,255,.028),transparent 60%),
+    var(--void);
+  background-attachment:fixed}
+/* grão finíssimo: tira do plástico a superfície lisa do vidro */
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:1;opacity:.028;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--silver)}
+input[type=checkbox]{accent-color:var(--silver)}
+::selection{background:rgba(255,255,255,.22);color:#fff}
+:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:2px;border-radius:6px}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.26);background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+h1,h2,h3{font-family:var(--f-display);margin:0;font-weight:700;letter-spacing:-.02em}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.mut{color:var(--mut)}.dim{color:var(--dim)}.g{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row.nw{flex-wrap:nowrap}
+.grow{flex:1;min-width:0}.right{margin-left:auto}
+.stack{display:flex;flex-direction:column;gap:14px}
+.ico{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ico.sm{width:15px;height:15px}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);height:100%;position:relative;z-index:2;transition:grid-template-columns .16s ease}
+.side{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012) 42%,rgba(255,255,255,.005));
+  border-right:1px solid var(--edge);backdrop-filter:var(--blur);display:flex;flex-direction:column;padding:18px 12px 12px;gap:4px;overflow:auto;position:relative;z-index:30}
+.side::after{content:"";position:absolute;top:0;right:0;bottom:0;width:1px;background:linear-gradient(180deg,rgba(255,255,255,.22),transparent 30%)}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 10px 16px;font:700 20px var(--f-display);letter-spacing:-.03em}
+.brand i{width:32px;height:32px;border-radius:10px;background:var(--chrome);display:grid;place-items:center;color:var(--chrome-ink);
+  box-shadow:0 6px 18px -8px rgba(255,255,255,.5),inset 0 1px 0 #fff}
+.brand i .ico{stroke-width:2}
+.brand small{display:block;font:500 9.5px var(--f-mono);letter-spacing:.16em;color:var(--silver-3);text-transform:uppercase;margin-top:-1px}
+.navclose{margin-left:auto;flex:none}
+.navclose .ico{transition:transform .16s}
+
+/* menu lateral fechado (cada pessoa escolhe a dela, fica só neste navegador) — só no
+   desktop: no celular/tablet estreito o menu já usa o mecanismo de gaveta (burger/scrim) */
+@media(min-width:901px){
+  html.navfechado .app{grid-template-columns:68px minmax(0,1fr)}
+  html.navfechado .side{padding-left:10px;padding-right:10px}
+  html.navfechado .brand{justify-content:center;padding-right:0}
+  html.navfechado .brand>div,html.navfechado .brand small{display:none}
+  html.navfechado .navclose{margin-left:0}
+  html.navfechado .navclose .ico{transform:rotate(180deg)}
+  html.navfechado .navsearch{justify-content:center;padding:8px;gap:0}
+  html.navfechado .navsearch span{display:none}
+  html.navfechado .nav .sec{display:none}
+  html.navfechado .nav a{justify-content:center;padding:10px 6px}
+  html.navfechado .nav a span:not(.cnt){display:none}
+  html.navfechado .nav a .cnt{position:absolute;top:2px;right:2px;margin:0;transform:scale(.72);padding:0 5px}
+  html.navfechado .nav a.on::before{left:-6px}
+  html.navfechado .side .me{flex-direction:column;gap:8px}
+  html.navfechado .side .me>.grow{display:none}
+}
+.motor-badge{padding:0 10px 14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.nav{display:flex;flex-direction:column;gap:2px}
+.navsearch{display:flex;align-items:center;gap:9px;width:100%;margin:0 0 10px;padding:8px 11px;border-radius:10px;cursor:pointer;
+  background:var(--field);border:1px solid var(--edge);color:var(--silver-3);font-size:12.5px;transition:.13s}
+.navsearch:hover{border-color:var(--edge-2);color:var(--silver-2);background:var(--field-2)}
+.navsearch .kbd{margin-left:auto}
+.nav .grp{display:flex;flex-direction:column;gap:2px;margin-bottom:6px}
+.nav .sec{font:600 9.5px var(--f-mono);letter-spacing:.17em;text-transform:uppercase;color:var(--silver-3);
+  padding:11px 12px 4px;display:flex;align-items:center;gap:8px}
+.nav .sec::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--edge),transparent)}
+.nav a{display:flex;align-items:center;gap:11px;padding:8px 12px;border-radius:10px;color:var(--silver-2);text-decoration:none;cursor:pointer;
+  border:1px solid transparent;font-weight:500;position:relative;transition:background .13s,color .13s,border-color .13s}
+.nav a:hover{color:var(--silver);background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.07)}
+.nav a.on{color:#fff;background:linear-gradient(90deg,rgba(255,255,255,.14),rgba(255,255,255,.05));border-color:rgba(255,255,255,.16);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.nav a.on::before{content:"";position:absolute;left:-8px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--chrome)}
+.nav a.on .ico{color:#fff}
+.nav a .ico{color:var(--silver-3);transition:color .13s}
+.nav a:hover .ico{color:var(--silver-2)}
+/* canal: o coração do app — ganha presença */
+.nav .grp.canais a{padding:11px 12px}
+.nav .grp.canais a .ico{color:var(--silver-2)}
+.nav a .cnt{margin-left:auto;font:600 11px var(--f-mono);background:rgba(255,255,255,.14);color:#fff;border-radius:20px;padding:1px 8px;border:1px solid rgba(255,255,255,.12)}
+.nav a.on .cnt{background:var(--chrome);color:var(--chrome-ink);border-color:transparent}
+.nav a .live{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(49,209,131,.14);margin-left:auto}
+.side .me{margin-top:auto;border-top:1px solid var(--edge);padding-top:12px;display:flex;gap:10px;align-items:center}
+.main{overflow:auto;min-width:0;position:relative;z-index:2}
+.top{position:sticky;top:0;z-index:20;background:var(--topbar);backdrop-filter:var(--blur);border-bottom:1px solid var(--edge)}
+.top .trow{display:flex;align-items:center;gap:14px;padding:15px 28px 12px;flex-wrap:wrap}
+.top .trow>.grow{flex:1 1 240px;min-width:0}
+.top h1{font-size:23px}
+.top .sub{color:var(--mut);font-size:12.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.burger{display:none}
+.content{padding:18px 28px 56px;max-width:1320px}
+/* abas da página */
+.tabs{display:flex;gap:2px;padding:0 28px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--silver-3);cursor:pointer;
+  padding:9px 14px 11px;font:600 13px var(--f-body);white-space:nowrap;transition:color .13s,border-color .13s}
+.tabs button:hover{color:var(--silver-2)}
+.tabs button.on{color:#fff;border-bottom-color:var(--silver)}
+.tabs button .cnt{margin-left:7px;font:600 10.5px var(--f-mono);background:rgba(255,255,255,.12);color:var(--silver);border-radius:20px;padding:1px 7px}
+.tabs button.on .cnt{background:var(--chrome);color:var(--chrome-ink)}
+.demo-bar{background:rgba(255,255,255,.07);border-bottom:1px solid var(--edge);color:var(--silver-2);font:500 12px var(--f-mono);padding:7px 28px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.disco-warn{background:var(--bad-soft);border-bottom:1px solid var(--bad-line);color:#ff9aa3;font:500 13px var(--f-mono);padding:9px 28px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.disco-warn.aviso{background:var(--warn-soft);border-bottom-color:var(--warn-line);color:#f0c078}
+.scrim{display:none}
+@media(max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .side{position:fixed;inset:0 auto 0 0;width:264px;transform:translateX(-102%);transition:transform .2s}
+  .side.open{transform:none}
+  .scrim.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.66);backdrop-filter:blur(2px);z-index:25}
+  .burger{display:inline-grid}
+  .navclose{display:none}
+  .top .trow,.content,.demo-bar,.tabs{padding-left:16px;padding-right:16px}
+  .top h1{font-size:19px}
+}
+
+/* ---------- controles ---------- */
+.btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--edge-2);background:rgba(255,255,255,.055);color:var(--silver);
+  padding:8px 14px;border-radius:10px;cursor:pointer;font-weight:600;font-size:13px;white-space:nowrap;
+  transition:background .13s,border-color .13s,transform .06s}
+.btn:hover{background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.28)}
+.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--chrome);border-color:rgba(255,255,255,.45);color:var(--chrome-ink);box-shadow:0 8px 22px -12px rgba(255,255,255,.7),inset 0 1px 0 rgba(255,255,255,.9)}
+.btn.pri:hover{background:linear-gradient(180deg,#fff,#e2e5ea 46%,#bcc1c9)}
+.btn.ghost{background:transparent}
+.btn.ghost:hover{background:rgba(255,255,255,.07)}
+.btn.dng{color:#ff8f99;border-color:var(--bad-line);background:var(--bad-soft)}
+.btn.dng:hover{background:rgba(255,95,109,.2)}
+.btn.sm{padding:5px 11px;font-size:12px;border-radius:8px}
+.btn.icon{padding:8px;aspect-ratio:1}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field>label,.lbl{font:600 10.5px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--silver-3)}
+.in,select.in,textarea.in{width:100%;background:var(--field);border:1px solid var(--edge);border-radius:10px;padding:9px 12px;outline:none;min-width:0;
+  transition:border-color .13s,box-shadow .13s,background .13s}
+.in::placeholder{color:var(--silver-3)}
+.in:hover{border-color:var(--edge-2)}
+.in:focus{border-color:var(--lit);box-shadow:0 0 0 3px var(--glass-2);background:var(--field-2)}
+textarea.in{resize:vertical;min-height:110px;line-height:1.5}
+select.in{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--silver-3) 50%),linear-gradient(135deg,var(--silver-3) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
+.hint{font-size:12px;color:var(--silver-3);line-height:1.5}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+@media(max-width:900px){.grid3,.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.grid2,.grid3,.grid4{grid-template-columns:minmax(0,1fr)}}
+.switch{position:relative;width:38px;height:22px;flex:none}
+.switch input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;z-index:1}
+.switch span{position:absolute;inset:0;background:rgba(255,255,255,.12);border:1px solid var(--edge);border-radius:20px;transition:.15s}
+.switch span::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--silver-2);transition:.15s}
+.switch input:checked+span{background:var(--chrome);border-color:transparent}
+.switch input:checked+span::after{left:19px;background:var(--chrome-ink)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:20px;border:1px solid var(--edge);background:rgba(255,255,255,.04);
+  cursor:pointer;font-size:12px;color:var(--silver-2);user-select:none;transition:.13s}
+.chip:hover{border-color:var(--edge-2);color:var(--silver)}
+.chip.on{border-color:rgba(255,255,255,.4);color:#fff;background:rgba(255,255,255,.12)}
+.chip input{display:none}
+
+/* ---------- superfícies de vidro ---------- */
+.card{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.022));border:1px solid var(--edge);border-radius:16px;
+  padding:18px;min-width:0;backdrop-filter:blur(12px);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 24px 50px -34px rgba(0,0,0,.95)}
+.card h3{font-size:15px;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+.card.flat{background:transparent;backdrop-filter:none;box-shadow:none}
+.empty{border:1px dashed var(--edge-2);border-radius:16px;padding:38px 20px;text-align:center;color:var(--mut);
+  background:linear-gradient(180deg,rgba(255,255,255,.028),transparent)}
+.empty b{display:block;color:var(--silver);font:600 16px var(--f-display);margin-bottom:4px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:20px;font:600 11px var(--f-mono);letter-spacing:.03em;
+  border:1px solid var(--edge);color:var(--silver-2);white-space:nowrap;background:rgba(255,255,255,.035)}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft)}
+.pill.wait{color:var(--warn);border-color:var(--warn-line);background:var(--warn-soft)}
+.pill.off{color:var(--silver-3)}
+.pill.err{color:var(--bad);border-color:var(--bad-line);background:var(--bad-soft)}
+.pill.run::before{animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.bar{height:6px;border-radius:6px;background:rgba(255,255,255,.09);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--chrome);border-radius:6px;transition:width .4s}
+.bar.warn>i{background:var(--warn)}
+.tblwrap{overflow-x:auto;border:1px solid var(--edge);border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.018));
+  backdrop-filter:blur(12px)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font:600 10.5px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--silver-3);text-align:left;padding:11px 14px;
+  border-bottom:1px solid var(--edge);white-space:nowrap;background:rgba(255,255,255,.02)}
+td{padding:11px 14px;border-bottom:1px solid rgba(255,255,255,.055);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(255,255,255,.035)}
+.av{width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.09);border:1px solid var(--edge-2);display:grid;place-items:center;
+  color:var(--silver);font:700 15px var(--f-display);flex:none}
+.av.off{background:rgba(255,255,255,.03);border-color:var(--edge);color:var(--silver-3)}
+
+/* ---------- indicadores ---------- */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.kpis{grid-template-columns:minmax(0,1fr)}}
+.kpi{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));border:1px solid var(--edge);border-radius:16px;padding:16px 18px;
+  display:flex;flex-direction:column;gap:2px;box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
+.kpi .l{font:600 10.5px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--silver-3)}
+.kpi .v{font:700 32px/1.1 var(--f-display);letter-spacing:-.03em}
+.kpi .s{font-size:12px;color:var(--silver-3)}
+.kpi.hero{background:linear-gradient(160deg,rgba(255,255,255,.12),rgba(255,255,255,.028) 62%);border-color:var(--edge-2)}
+.kpi.hero .v{color:#fff}
+.dash{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}
+@media(max-width:1000px){.dash{grid-template-columns:minmax(0,1fr)}}
+.chart{width:100%;height:auto;display:block}
+.chart text{fill:var(--silver-3);font:11px var(--f-mono)}
+.chart .gl{stroke:rgba(255,255,255,.08);stroke-width:1}
+.chart .b1{fill:var(--silver)}.chart .b2{fill:var(--bad)}
+.legend{display:flex;gap:16px;font-size:12px;color:var(--mut)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px}
+.feed{display:flex;flex-direction:column;max-height:360px;overflow:auto}
+.feed .it{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.055);font-size:13px}
+.feed .it:last-child{border:0}
+.feed .t{font:11px var(--f-mono);color:var(--silver-3);flex:none;padding-top:2px}
+
+/* ---------- conexões ---------- */
+.inst{display:flex;flex-direction:column;gap:14px}
+.inst .ttl{font:700 16px var(--f-display)}
+.inst .acts{display:flex;gap:8px;flex-wrap:wrap}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.qrwall{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.qrbox{background:#fff;border-radius:12px;padding:10px;aspect-ratio:1;display:grid;place-items:center;max-width:260px;margin:0 auto;width:100%}
+.qrbox img{width:100%;height:100%;image-rendering:pixelated;display:block}
+.qrbox.ph{background:var(--void);border:1px dashed var(--edge-2);color:var(--mut)}
+.qrcard{text-align:center;display:flex;flex-direction:column;gap:10px}
+.okmark{width:100%;height:100%;display:grid;place-items:center;color:var(--ok);background:var(--void);border-radius:8px}
+
+/* ---------- conversas ---------- */
+.inbox{display:grid;grid-template-columns:340px minmax(0,1fr);height:calc(100vh - 168px);min-height:420px;border:1px solid var(--edge);border-radius:16px;
+  overflow:hidden;background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.015))}
+.inbox .lst{border-right:1px solid var(--edge);overflow:auto}
+.conv{display:flex;gap:12px;padding:13px 14px;border-bottom:1px solid rgba(255,255,255,.055);cursor:pointer}
+.conv:hover{background:rgba(255,255,255,.045)}.conv.on{background:rgba(255,255,255,.085)}
+.conv .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv .tx{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px rgba(49,209,131,.14)}
+.thread{display:flex;flex-direction:column;min-width:0;min-height:0}
+.thread .hd{padding:14px 18px;border-bottom:1px solid var(--edge)}
+.thread .msgs{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:8px;background:radial-gradient(circle at 18% 0,rgba(255,255,255,.045),transparent 55%)}
+.bub{max-width:min(520px,82%);padding:8px 12px;border-radius:13px;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere;
+  border:1px solid var(--edge)}
+.bub small{display:block;font:10px var(--f-mono);color:var(--silver-3);margin-top:3px;text-align:right}
+.ack{display:inline-flex;margin-left:5px;vertical-align:middle;position:relative;top:1px}
+.ack svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:2.5}
+.ack.dup svg:last-child{margin-left:-7px}
+.ack.read svg{color:#53bdeb}
+.nav a .cnt.alerta{background:var(--bad);animation:pulse 1.1s infinite}
+.bub.in{background:rgba(255,255,255,.055);border-color:var(--edge);align-self:flex-start;border-top-left-radius:4px}
+.bub.out{background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.09));border-color:rgba(255,255,255,.22);align-self:flex-end;
+  border-top-right-radius:4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
+.thread form{display:flex;gap:10px;padding:12px;border-top:1px solid var(--edge)}
+/* fotos e anexos dentro da conversa */
+.fotoMsg{display:block;max-width:100%;border-radius:10px;margin:2px 0 4px;background:rgba(0,0,0,.35);cursor:zoom-in}
+.ianexo{display:flex;align-items:center;gap:9px;padding:9px 12px;background:rgba(255,255,255,.03);font-size:12px}
+.ianexo[hidden]{display:none}
+.ianexo .ic{display:flex;flex:none}
+.fotoMini{width:44px;height:44px;object-fit:cover;border-radius:9px;flex:none;border:1px solid var(--edge)}
+.anexoChip{display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.08);border:1px solid var(--edge);border-radius:9px;padding:4px 9px;font-size:12px;margin-bottom:5px}
+/* áudio recebido: player + botão (opcional) de transcrever abaixo */
+.audtrans{margin-top:4px}
+.audbtn{height:24px;padding:0 9px;font-size:11.5px;color:var(--silver-3)}
+.audtxt{font-size:12px;color:var(--mut);margin-top:5px;line-height:1.4}
+.audtxt[hidden],.audbtn[hidden]{display:none}
+/* no simulador: os botões de anexar não podem ser espremidos pelo campo de texto */
+#iaf .btn{flex:none}#iaf .in{flex:1 1 auto}
+@media(max-width:900px){.inbox{grid-template-columns:minmax(0,1fr);height:auto}.inbox .lst{max-height:300px;border-right:0;border-bottom:1px solid var(--edge)}.thread{min-height:420px}}
+
+/* ---------- modal / toast ---------- */
+.mback{position:fixed;inset:0;background:rgba(2,2,3,.72);backdrop-filter:blur(6px);z-index:100;display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto}
+.modal{background:linear-gradient(180deg,rgba(22,22,26,.94),rgba(10,10,13,.96));border:1px solid var(--edge-2);border-radius:18px;width:100%;max-width:560px;
+  backdrop-filter:var(--blur);box-shadow:0 40px 90px -20px rgba(0,0,0,.95),inset 0 1px 0 rgba(255,255,255,.1)}
+.modal.wide{max-width:980px}
+.modal .mh{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--edge)}
+.modal .mh h2{font-size:18px}
+.modal .mb{padding:20px;display:flex;flex-direction:column;gap:16px}
+.modal .mf{padding:14px 20px;border-top:1px solid var(--edge);display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+#toasts{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;z-index:200;max-width:calc(100vw - 32px)}
+.toast{background:rgba(20,20,24,.92);border:1px solid var(--edge-2);border-left:3px solid var(--silver);padding:10px 14px;border-radius:10px;
+  backdrop-filter:var(--blur);box-shadow:0 16px 40px -12px rgba(0,0,0,.9);animation:in .2s}
+.toast.bad{border-left-color:var(--bad)}
+.prompt-box{background:rgba(0,0,0,.4);border:1px solid var(--edge);border-radius:12px;padding:14px;max-height:44vh;overflow:auto;
+  font:400 12px/1.6 var(--f-mono);white-space:pre-wrap;word-break:break-word}
+.prompt-tag{display:inline-block;font:600 10px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--silver-3);margin:0 0 6px}
+@keyframes in{from{transform:translateY(8px);opacity:0}}
+
+/* ---------- busca rápida (Ctrl+K) ---------- */
+.cmdk{position:fixed;inset:0;z-index:120;background:rgba(2,2,3,.6);backdrop-filter:blur(5px);display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px}
+.cmdk .box{width:100%;max-width:520px;background:linear-gradient(180deg,rgba(24,24,28,.96),rgba(11,11,14,.97));border:1px solid var(--edge-2);
+  border-radius:16px;overflow:hidden;box-shadow:0 40px 90px -20px rgba(0,0,0,.95),inset 0 1px 0 rgba(255,255,255,.1)}
+.cmdk input{width:100%;background:transparent;border:0;border-bottom:1px solid var(--edge);padding:16px 18px;outline:none;font-size:15px;color:var(--silver)}
+.cmdk input::placeholder{color:var(--silver-3)}
+.cmdk .list{max-height:46vh;overflow:auto;padding:6px}
+.cmdk .list button{display:flex;align-items:center;gap:12px;width:100%;background:none;border:0;color:var(--silver-2);text-align:left;
+  padding:9px 12px;border-radius:9px;cursor:pointer;font-size:13.5px}
+.cmdk .list button:hover,.cmdk .list button.on{background:rgba(255,255,255,.1);color:#fff}
+.cmdk .list button .grp{margin-left:auto;font:600 10px var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--silver-3)}
+.cmdk .empty{padding:22px;text-align:center;color:var(--silver-3);font-size:13px}
+.kbd{font:600 10.5px var(--f-mono);border:1px solid var(--edge-2);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--silver-3)}
+
+/* ---------- campanha ---------- */
+.wiz{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px}
+@media(max-width:860px){.wiz{grid-template-columns:minmax(0,1fr)}}
+.phone{background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border:1px solid var(--edge-2);border-radius:22px;padding:14px;
+  position:sticky;top:0}
+.phone .scr{background:radial-gradient(circle at 30% 0,rgba(255,255,255,.08),rgba(0,0,0,.35));border-radius:14px;min-height:260px;padding:12px;
+  display:flex;flex-direction:column;gap:8px}
+.phone .top2{font:600 12px var(--f-body);display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.vars{display:flex;gap:6px;flex-wrap:wrap}
+.vars button{background:rgba(0,0,0,.4);border:1px solid var(--edge);color:var(--silver);border-radius:7px;padding:3px 8px;font:12px var(--f-mono);cursor:pointer}
+.vars button:hover{border-color:var(--edge-2);background:rgba(255,255,255,.09)}
+.sect{font:700 11.5px var(--f-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--silver-2);padding-top:6px;border-top:1px solid var(--edge)}
+
+/* ---------- login ---------- */
+.login{min-height:100%;display:grid;place-items:center;padding:24px 16px;position:relative;z-index:2;
+  background:radial-gradient(900px 500px at 50% -10%,rgba(255,255,255,.09),transparent 60%),var(--void)}
+.login .box{width:100%;max-width:400px;display:flex;flex-direction:column;gap:18px}
+.login .brand{padding:0;font-size:28px}
+.login .brand i{width:44px;height:44px;border-radius:13px}
+.login p{margin:0;color:var(--mut)}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:10px;overflow:hidden;background:var(--field)}
+.seg button{background:transparent;border:0;padding:6px 14px;cursor:pointer;color:var(--silver-2);font-weight:600;font-size:12px}
+.seg button.on{background:rgba(255,255,255,.14);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.logrow{font:12px/1.5 var(--f-mono)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- "quem está atendendo?" (seleção de perfil, estilo Netflix) ---------- */
+.login.lp{padding:40px 16px}
+.lp-wrap{width:100%;max-width:780px;display:flex;flex-direction:column;align-items:center;gap:30px;text-align:center}
+.lp-wrap .brand{padding:0;font-size:26px}
+.lp-wrap h2{margin:0;font-size:clamp(22px,4vw,34px);font-weight:700}
+.lp-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:26px}
+.lp-card{background:none;border:0;padding:0;display:flex;flex-direction:column;align-items:center;gap:12px;cursor:pointer;color:var(--silver-2);
+  transition:opacity .25s,transform .25s}
+.lp-card:hover .lp-av,.lp-card:focus-visible .lp-av{box-shadow:0 0 0 3px var(--chrome);transform:scale(1.06)}
+.lp-card:hover .lp-nome,.lp-card:focus-visible .lp-nome{color:#fff}
+.lp-card.fade{opacity:.25}
+.lp-card.sel .lp-av{animation:lp-bounce .42s cubic-bezier(.34,1.56,.64,1)}
+.lp-av{width:108px;height:108px;border-radius:14px;display:grid;place-items:center;font-size:34px;font-weight:700;color:#fff;
+  background:rgba(255,255,255,.08);overflow:hidden;transition:transform .2s,box-shadow .2s}
+.lp-av img{width:100%;height:100%;object-fit:cover}
+.lp-av-outro{background:rgba(255,255,255,.05);border:2px dashed var(--edge-2);color:var(--silver-3)}
+.lp-av-outro svg{width:34px;height:34px}
+.lp-nome{font-size:15px;font-weight:600;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes lp-bounce{0%{transform:scale(1)}45%{transform:scale(.88)}75%{transform:scale(1.1)}100%{transform:scale(1)}}
+.lp-back{position:absolute;top:18px;left:18px;background:none;border:0;color:var(--silver-2);cursor:pointer;padding:9px;border-radius:50%;display:grid;place-items:center;z-index:3}
+.lp-back:hover{background:rgba(255,255,255,.08);color:#fff}
+.lp-back svg{width:18px;height:18px}
+.lp-chosen{display:flex;flex-direction:column;align-items:center;gap:10px;margin:-4px 0 2px}
+.lp-chosen b{font-size:16px}
+.lp-av-md{width:72px;height:72px;font-size:24px;border-radius:50%}
+@media (max-width:560px){.lp-grid{gap:18px}.lp-av{width:84px;height:84px;font-size:26px}}
+
+/* ---- atendimento ----
+   Desenho no padrão WhatsApp Web: lista à esquerda, conversa ocupando o resto e o
+   contato atrás do botão ⓘ (abre como coluna em tela grande e como gaveta em tela média).
+   No celular: lista e conversa são telas separadas, a conversa em tela cheia com "voltar". */
+.content:has(.atd){max-width:none;padding-bottom:14px}
+.atd{position:relative;display:grid;grid-template-columns:340px minmax(0,1fr);height:calc(100vh - 128px);height:calc(100dvh - 128px);min-height:480px;
+  border:1px solid var(--edge);border-radius:16px;overflow:hidden;background:var(--glass)}
+/* lista */
+.atl{display:flex;flex-direction:column;min-height:0;min-width:0;border-right:1px solid var(--edge)}
+.attabs{display:flex;gap:6px;padding:10px;overflow-x:auto;scrollbar-width:thin;flex:none;border-bottom:1px solid var(--edge);cursor:grab;
+  mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent)}
+.attabs.semmais{mask-image:none;-webkit-mask-image:none}
+.attabs::-webkit-scrollbar{height:5px}
+.attabs::-webkit-scrollbar-thumb{background:var(--edge-2);border-radius:5px}
+.attabs:active{cursor:grabbing}
+.attabs button{flex:none;display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid var(--edge);border-radius:999px;
+  padding:6px 11px;font-size:12px;font-weight:600;white-space:nowrap;color:var(--silver-2);cursor:pointer;transition:background .12s,color .12s}
+.attabs button:hover{background:var(--glass-2);color:var(--silver)}
+.attabs button.on{background:var(--chrome);color:var(--chrome-ink);border-color:transparent}
+.attabs .n{padding:0 6px;border-radius:9px;background:var(--glass-3);font:600 10px/16px var(--f-mono);color:inherit}
+.attabs button.on .n{background:rgba(0,0,0,.14)}
+.atl .lst{flex:1;overflow:auto;min-height:0}
+.atd .conv{padding:12px 14px;border-left:3px solid transparent}
+.atd .conv.on{border-left-color:var(--silver)}
+.atd .conv .tx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* conversa */
+.atd .thread{min-height:0;min-width:0}
+.atvazio{margin:auto;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;color:var(--silver-3);max-width:300px;padding:24px;font-size:13px}
+.atvazio-ic{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--glass-2);color:var(--silver-2);margin-bottom:8px}
+.atvazio-ic .ico{width:28px;height:28px}
+.atvazio b{color:var(--silver);font-size:15px}
+.atd .thread .hd{display:flex;align-items:center;gap:10px;padding:10px 14px;min-height:64px;flex:none;flex-wrap:nowrap;border-bottom:1px solid var(--edge);background:var(--glass)}
+.atd .hd .av{width:40px;height:40px;font-size:13px;flex:none}
+.athd-nm{flex:1;min-width:0;overflow:hidden;display:flex;flex-direction:column;gap:4px}
+.athd-l1{display:flex;align-items:center;gap:8px;min-width:0}
+.athd-l1 b{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.athd-l1 .tag{flex:none;font-size:10.5px}
+.athd-l2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--silver-3)}
+.athd-l2 .pill{flex:none;font-size:10px;padding:1px 8px}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.athd-acts{display:flex;align-items:center;gap:6px;flex:none}
+.atback{display:none}
+.atinfo-bt.on{background:var(--glass-3);color:var(--silver)}
+.ico.grosso{stroke-width:3}
+.atmais{position:relative;display:flex}
+.atmenu{position:absolute;right:0;top:calc(100% + 6px);min-width:230px;z-index:30;display:flex;flex-direction:column;padding:6px;
+  background:var(--smoke);border:1px solid var(--edge-2);border-radius:12px;box-shadow:0 20px 44px -14px rgba(0,0,0,.7);animation:in .14s}
+.atmenu[hidden]{display:none}
+.atmenu .mi{display:flex;align-items:center;gap:10px;padding:10px 11px;border:0;background:none;color:var(--silver);font-size:13px;border-radius:8px;cursor:pointer;text-align:left;width:100%}
+.atmenu .mi:hover{background:var(--glass-2)}
+.atd .msgs{padding:18px 22px;gap:6px}
+.atd .bub{max-width:min(560px,78%);font-size:13.5px;line-height:1.45}
+/* parte de baixo: sugestão da IA + campo de texto */
+.atbaixo{flex:none;border-top:1px solid var(--edge);background:var(--glass);padding-bottom:env(safe-area-inset-bottom,0px)}
+.atd .thread form{display:flex;gap:8px;padding:10px 12px;border-top:0;align-items:flex-end}
+.atd .thread textarea{flex:1;resize:none;min-height:44px;max-height:160px;line-height:1.4;border-radius:12px}
+.atsend{flex:none;min-height:44px}
+.atd .thread form .btn.icon{flex:none;min-height:44px;border-radius:12px}
+/* pré-visualização do anexo escolhido, antes de mandar */
+.atanexo{margin:8px 12px 0}
+.atanexo .anexoChip{width:fit-content;max-width:calc(100% - 4px);margin-bottom:0;padding:5px 6px 5px 9px}
+.atanexo .anexoChip img{width:34px;height:34px;object-fit:cover;border-radius:7px;flex:none}
+.atanexo .anexoChip .btn{padding:4px}
+.spinmini{width:13px;height:13px;flex:none;border-radius:50%;border:2px solid var(--edge-2);border-top-color:var(--silver-2);animation:girar .7s linear infinite}
+@keyframes girar{to{transform:rotate(360deg)}}
+/* barra de gravação de áudio, no lugar do campo de texto */
+.atgrav{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0}
+.atgrav-dot{width:10px;height:10px;border-radius:50%;background:var(--bad,#ff5a5f);flex:none;animation:pulse 1s infinite}
+.atsug{margin:10px 12px 0;border-radius:14px;border:1px solid var(--edge);font-size:13px;animation:in .2s}
+.atsug.pensando{display:flex;flex-direction:column;gap:7px;padding:10px 12px;background:rgba(142,199,255,.08);border-color:rgba(142,199,255,.32);color:var(--silver-2)}
+.atsug.pensando b{color:var(--info)}
+.atsug .pens-top{display:flex;align-items:center;gap:10px}
+.atsug .dots{display:flex;gap:4px;flex:none}
+.atsug .dots i{width:7px;height:7px;border-radius:50%;background:var(--info);display:block;animation:pulse 1s infinite}
+.atsug .dots i:nth-child(2){animation-delay:.18s}.atsug .dots i:nth-child(3){animation-delay:.36s}
+.atsug .pct{flex:none;font:600 11px var(--f-mono);color:var(--info)}
+.atsug .barra{height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden;flex:none}
+.atsug .barra i{display:block;height:100%;width:0;background:var(--info);border-radius:2px;transition:width .25s linear}
+.atsug.pensando.ok{border-color:var(--ok-line);background:linear-gradient(180deg,rgba(49,209,131,.14),rgba(49,209,131,.05))}
+.atsug.pensando.ok .pct{color:var(--ok)}
+.atsug.pensando.ok .barra i{background:var(--ok)}
+.atsug .dots.ok i{background:var(--ok);animation:none}
+.atsug.pronta{display:flex;flex-direction:column;gap:8px;padding:11px 13px;background:linear-gradient(180deg,rgba(49,209,131,.14),rgba(49,209,131,.05));border-color:var(--ok-line)}
+.atsug-h{display:flex;align-items:center;gap:7px;color:var(--ok);font-size:12.5px}
+.atsug-h .hint{margin-left:auto;font-size:11px}
+.atsug .sugtxt{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--silver);font-size:13.5px;line-height:1.5;max-height:28vh;overflow:auto}
+.atsug-a{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.atsug.vazia{display:flex;align-items:center;gap:8px;padding:8px 12px;background:rgba(255,255,255,.03);color:var(--silver-2)}
+.atsug.vazia .hint{font-size:12.5px}
+.bub.analisando{border-color:rgba(142,199,255,.45);background:rgba(142,199,255,.1);box-shadow:0 0 0 1px rgba(142,199,255,.18)}
+.tagan{display:flex;width:fit-content;align-items:center;gap:4px;font:600 10px var(--f-mono);color:var(--info);text-transform:uppercase;letter-spacing:.03em;
+  margin-bottom:4px}
+.tagan .ico{width:11px;height:11px}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:1px 9px;border-radius:10px;border:1px solid var(--edge);font-size:11px;color:var(--silver-2);background:rgba(255,255,255,.04);white-space:nowrap}
+.tag.hot{color:#ff9aa3;border-color:var(--bad-line);background:var(--bad-soft)}
+.tag.hist{color:var(--info);border-color:rgba(142,199,255,.35);background:rgba(142,199,255,.1)}
+/* selo na lista do Atendimento: tem sugestão da IA esperando um clique / a IA está escrevendo */
+.tag.sug{color:var(--ok);border-color:var(--ok-line);background:var(--ok-soft);font-weight:600}
+.tag.sug svg,.tag.pens svg{width:12px;height:12px}
+.tag.pens{color:var(--info);border-color:rgba(142,199,255,.35);background:rgba(142,199,255,.1)}
+.tag.pens i{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block;animation:pulse 1s infinite}
+.tag.pens i:nth-child(2){animation-delay:.18s}.tag.pens i:nth-child(3){animation-delay:.36s}
+.tag button{background:none;border:0;color:inherit;cursor:pointer;padding:0;font-size:13px;line-height:1}
+.atqr{max-height:220px;overflow:auto;margin:8px 12px 0;border:1px solid var(--edge);border-radius:12px;background:var(--smoke)}
+.qri{display:flex;flex-direction:column;gap:2px;padding:8px 14px;cursor:pointer;font-size:12.5px}.qri.on,.qri:hover{background:var(--glass-2)}
+/* contato (botão ⓘ) */
+.atside{display:none;flex-direction:column;min-height:0;min-width:0;border-left:1px solid var(--edge);background:var(--smoke)}
+.atside-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px 10px 16px;min-height:64px;flex:none;border-bottom:1px solid var(--edge)}
+.atside-b{padding:14px 16px 20px;overflow:auto;flex:1;min-height:0}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:12.5px;border-bottom:1px dashed var(--edge)}.kv span{color:var(--mut)}.kv b{font-weight:500;text-align:right}
+@media(min-width:901px){
+  .atd.info.sel .atside:not(:empty){display:flex}
+}
+@media(min-width:1600px){
+  .atd.info.sel{grid-template-columns:340px minmax(0,1fr) 330px}
+}
+/* tela média: o contato abre por cima da conversa, como gaveta, sem espremer as mensagens */
+@media(min-width:901px) and (max-width:1599px){
+  .atd{grid-template-columns:minmax(270px,320px) minmax(0,1fr)}
+  .atd.info.sel .atside:not(:empty){position:absolute;top:0;right:0;bottom:0;width:min(340px,80%);z-index:6;box-shadow:-24px 0 50px -20px rgba(0,0,0,.7);animation:in .16s}
+}
+/* celular / tablet pequeno */
+@media(max-width:900px){
+  .content:has(.atd){padding-bottom:16px}
+  .atd{grid-template-columns:minmax(0,1fr);height:auto;min-height:0;border-radius:14px}
+  .atl{border-right:0}
+  .atl .lst{max-height:none;overflow:visible}
+  .atd:not(.sel) .thread{display:none}
+  .atd .conv{padding:13px 12px}
+  /* conversa aberta = tela cheia, com voltar */
+  body:has(.atd.sel){overflow:hidden;overscroll-behavior:none}
+  .atd.sel .thread{position:fixed;inset:0;z-index:40;height:100vh;height:100dvh;min-height:0;background:var(--void);display:flex}
+  .atback{display:inline-flex;flex:none;margin-left:-4px}
+  .atd .thread .hd{padding:8px 8px calc(8px) 8px;gap:8px;min-height:58px;padding-top:calc(8px + env(safe-area-inset-top,0px))}
+  .atd .hd .av{width:36px;height:36px}
+  .athd-l1 b{font-size:15px}
+  .athd-l2 .ell{display:none}
+  .athd-acts{gap:4px}
+  .athd-acts .btx{display:none}
+  .athd-acts .btn.sm{min-height:40px;min-width:40px;padding:0 10px;justify-content:center}
+  .atd .msgs{padding:12px 10px}
+  .atd .bub{max-width:86%;font-size:14.5px}
+  .atsug{margin:8px 8px 0}
+  .atsug-h .hint{display:none}
+  .atsug-a .btn{flex:1;justify-content:center}
+  .atd .thread form{padding:8px;gap:6px}
+  .atsend{width:44px;padding:0;justify-content:center}.atsend .btx{display:none}
+  .atd .thread form .btn.icon{width:40px;min-height:40px}
+  .atanexo{margin:6px 8px 0}
+  .atgrav{padding:8px}
+  /* contato no celular: folha em tela cheia por cima da conversa */
+  body:has(.atd.sel) #toasts{bottom:auto;top:calc(66px + env(safe-area-inset-top,0px))}
+  .atd.infom.sel .atside:not(:empty){display:flex;position:fixed;inset:0;z-index:45;border-left:0;padding-top:env(safe-area-inset-top,0px)}
+}
+
+/* ---- resultados ---- */
+.fun{display:grid;grid-template-columns:190px minmax(0,1fr) 80px;gap:12px;align-items:center}
+.fun .fl{display:flex;flex-direction:column;gap:1px;font-size:13px}.fun .fv{display:flex;flex-direction:column;align-items:flex-end;font-size:16px}
+.fun .fb{height:22px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden}.fun .fb>i{display:block;height:100%;background:var(--chrome);border-radius:6px}
+@media(max-width:700px){.fun{grid-template-columns:1fr 60px}.fun .fb{grid-column:1/-1;grid-row:2}}
+
+/* ---- ajustes de toque (celular / tablet) ----
+   1) Campos com 16px: abaixo disso o Safari do iPhone da zoom sozinho ao focar.
+   2) Alvos de toque maiores: a referencia da Apple e 44px de altura minima. */
+@media(max-width:900px){
+  .in,select.in,textarea.in{font-size:16px;padding:12px 13px}
+  .btn{padding:12px 16px;font-size:14px;min-height:44px}
+  .btn.sm{padding:9px 13px;font-size:13px;min-height:38px}
+  .chip{padding:8px 13px;font-size:13px;min-height:36px}
+  .attabs button{padding:9px 13px;font-size:13px;min-height:38px}
+  .tabs button{padding:11px 12px;min-height:44px}
+  .nav a,.nav button{min-height:44px}
+  td .btn,td .btn.sm{min-height:36px}
+}
+
+/* ---- SIMULADOR da IA ----
+   No celular ele ficava espremido: os 3 botões de anexo + "Enviar" (44px cada pelo
+   ajuste de toque) comiam a largura e o campo de texto ficava com ~40px; o cabeçalho
+   não quebrava linha e a faixa das visitas transbordava. */
+.sim .thread{height:min(680px,calc(100vh - 230px));min-height:460px}
+.sim .msgs{padding:14px}
+.simvis{border-bottom:1px solid var(--edge);padding:8px 14px;display:flex;flex-direction:column;gap:8px;background:rgba(255,255,255,.035);max-height:34%;overflow:auto;flex:none}
+.simv{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.simvtx{flex:1 1 220px;font-size:13px;min-width:0}
+.simvbt{display:flex;gap:6px;flex-wrap:wrap}
+.simsair{display:none}
+@media(max-width:640px){
+  /* TELA CHEIA FIXA: no celular o simulador ocupa a tela inteira, sem o topo e as abas
+     em cima e sem a página rolar (antes tinha que ficar arrastando). O "X" volta. */
+  body:has(.sim){overflow:hidden;overscroll-behavior:none}
+  .sim{position:fixed;inset:0;z-index:30;max-width:none!important;border-radius:0;border:0;margin:0;background:var(--bg,#0b0b0c)}
+  .sim .thread{height:100%;height:100dvh;min-height:0}
+  .simsair{display:inline-flex;flex:none}
+  .sim .hd{padding:10px 12px;gap:8px;align-items:flex-start}
+  .sim .simdica{display:none}                 /* o texto explicativo some: fica só a chave */
+  .sim .hd .simlbl{display:none}
+  .sim .hd .btn.sm{min-height:36px;padding:8px 10px}
+  .sim .msgs{padding:10px 10px 12px;gap:6px}
+  .sim .bub{max-width:88%;font-size:14px;padding:7px 10px}
+  .sim .bub small{font-size:9.5px}
+  .simvis{padding:6px 10px}
+  .simvtx{flex-basis:100%;font-size:12.5px}
+  .simvbt .btn.sm{min-height:32px;padding:6px 9px;font-size:12px}
+  /* barra de digitar: anexos compactos, campo largo, "Enviar" só com o ícone */
+  #iaf{gap:4px;padding:8px;align-items:center}
+  #iaf .btn{min-height:40px;padding:0;width:38px;justify-content:center;gap:0}
+  #iaf .btn.pri{width:46px}
+  #iaf .btn .simlbl{display:none}
+  #iaf .in{min-width:0;padding:10px 11px}
+  .ianexo{padding:7px 10px}
+}
+
+/* ---- "Perguntar à IA": chat do atendente com a IA, em gaveta por cima do lado direito ---- */
+.atia{position:fixed;left:auto;top:92px;right:28px;width:400px;height:560px;z-index:60;display:flex;flex-direction:column;min-height:0;
+  min-width:320px;min-height:340px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);resize:both;overflow:hidden;
+  background:var(--smoke);border:1px solid var(--edge-2);border-radius:16px;box-shadow:0 30px 80px -20px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.3);animation:in .16s}
+.atia[hidden]{display:none}
+.atia.arrastando{user-select:none;opacity:.94;cursor:grabbing;transition:none}
+.atia.arrastando *{cursor:grabbing!important}
+.atia-hd{display:flex;align-items:center;gap:8px;padding:10px 10px 10px 14px;min-height:62px;border-bottom:1px solid var(--edge);background:var(--glass);cursor:grab;touch-action:none;user-select:none}
+.atia-hd .btn{cursor:pointer}
+.atia-traco{display:block;width:12px;height:2px;border-radius:2px;background:currentColor;margin-top:6px}
+/* minimizada: barrinha pequena que dá pra arrastar; clicar abre de novo */
+.atia.min{width:auto!important;height:auto!important;min-width:0;min-height:0;resize:none;flex-direction:row;align-items:center;gap:2px;padding:6px 6px 6px 6px;border-radius:14px}
+.atia-minbar{display:flex;align-items:center;gap:10px;min-width:180px;max-width:280px;padding:4px 8px 4px 4px;background:none;border:0;color:inherit;font:inherit;cursor:grab;touch-action:none;text-align:left}
+.atia-minbar b{display:block;font-size:13px}.atia-minbar .hint{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atia-minbar .atia-ic{width:30px;height:30px}
+.atia-dot{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px var(--ok-soft);animation:pulse 1.2s infinite}
+.atia-hd b{font-size:14px}.atia-hd .hint{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atia-ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--info);background:rgba(142,199,255,.1);border:1px solid rgba(142,199,255,.3)}
+.atia-msgs{flex:1;min-height:0;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.atia-b{max-width:92%;padding:9px 12px;border-radius:12px;font-size:13.2px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.atia-b.eu{align-self:flex-end;background:var(--glass-3);border:1px solid var(--edge-2, var(--edge))}
+.atia-b.ia{align-self:flex-start;background:rgba(142,199,255,.07);border:1px solid rgba(142,199,255,.22);color:var(--silver)}
+.atia-b.erro{align-self:flex-start;background:var(--bad-soft);border:1px solid var(--bad-line);color:#ff9aa3;white-space:normal}
+.atia-b.pensando{display:flex;align-items:center;gap:8px;color:var(--silver-2);white-space:normal}
+.atia-b.pensando .dots{display:flex;gap:4px}.atia-b.pensando .dots i{width:6px;height:6px;border-radius:50%;background:var(--info);display:block;animation:pulse 1s infinite}
+.atia-b.pensando .dots i:nth-child(2){animation-delay:.18s}.atia-b.pensando .dots i:nth-child(3){animation-delay:.36s}
+.atia-pronta{margin-top:9px;border:1px solid var(--ok-line);background:var(--ok-soft);border-radius:10px;padding:9px 10px;white-space:normal}
+.atia-pronta-h{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--ok);margin-bottom:5px}
+.atia-pronta-t{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--silver);font-size:13.2px}
+.atia-pronta-a{display:flex;gap:6px;justify-content:flex-end;margin-top:8px;flex-wrap:wrap}
+.atia-cons{margin-top:6px;font-size:11px;white-space:normal}
+.atia-vazio{margin:auto 0;display:flex;flex-direction:column;gap:8px;padding:8px 4px;color:var(--silver-2);font-size:13px;line-height:1.5}
+.atia-vazio b{color:var(--silver);font-size:14px}
+.atia-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.atia-chips .chip{font-size:12px;text-align:left;cursor:pointer}
+#atiaf{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--edge);align-items:flex-end}
+#atiaf textarea{flex:1;resize:none;min-height:42px;max-height:140px;line-height:1.4;border-radius:12px}
+#atiaf .btn{flex:none;min-height:42px;border-radius:12px}
+.atia-bt.on{color:var(--info);border-color:rgba(142,199,255,.4);background:rgba(142,199,255,.1)}
+.atia-bt{position:relative}
+.atia-bt.novo::after{content:"";position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--smoke)}
+/* celular: a conversa já é tela cheia (fixa, por cima de tudo) — o chat abre por cima dela, em tela cheia */
+@media(max-width:900px){
+  .atia{inset:0;left:0!important;top:0!important;width:auto!important;height:auto!important;max-width:none;max-height:none;z-index:45;border:0;border-radius:0;box-shadow:none;resize:none}
+  .atia-hd{cursor:default;padding-top:calc(10px + env(safe-area-inset-top,0px))}
+  #atiaf{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+  .atia-b{font-size:14.5px}
+  .atia.min{display:none}   /* no celular qualquer canto cobriria um botão — minimizado fica só o botão do topo (com pontinho se chegou resposta) */
+}
+
+/* botão "Gerar sugestão" na linha da lista (sem abrir a conversa) */
+.tag.gersug{order:9;margin-left:auto;cursor:pointer;color:var(--info);border-color:rgba(142,199,255,.35);background:rgba(142,199,255,.06);font:inherit;font-size:11px;font-weight:600;display:inline-flex;align-items:center;gap:4px}
+.tag.gersug svg{width:12px;height:12px}
+.tag.gersug:hover{background:rgba(142,199,255,.16);border-color:rgba(142,199,255,.6)}

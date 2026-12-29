@@ -1,0 +1,24 @@
+# Liga a placa de vídeo NVIDIA no Ollama (que é onde a velocidade importa).
+# Manual: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# O Whisper foi deixado de fora de propósito: a imagem "latest-gpu" tem vários GB,
+# trava com frequência no download e segura o compose inteiro. A transcrição de
+# áudio em CPU é rápida o suficiente. Para voltar a usá-la, basta descomentar.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+#  whisper:
+#    image: onerahmet/openai-whisper-asr-webservice:latest-gpu
+#    deploy:
+#      resources:
+#        reservations:
+#          devices:
+#            - driver: nvidia
+#              count: all
+#              capabilities: [gpu]

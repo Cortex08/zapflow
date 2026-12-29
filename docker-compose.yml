@@ -1,0 +1,158 @@
+# ZapFlow + Evolution API (Postgres + Redis) — tudo integrado.
+# Uso:  cp .env.example .env   →  edite as senhas  →  docker compose up -d --build
+services:
+  zapflow:
+    build: .
+    container_name: zapflow
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      EVOLUTION_URL: http://evolution:8080          # rede interna do Docker
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:?defina EVOLUTION_API_KEY no .env}
+      PUBLIC_URL: http://zapflow:3000                # como a Evolution enxerga o ZapFlow (webhooks)
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASS: ${ADMIN_PASS:?defina ADMIN_PASS no .env}
+      IG_URL: http://ig:8090                         # serviço do Instagram (não oficial)
+      IG_API_KEY: ${IG_API_KEY:?defina IG_API_KEY no .env}
+      MSN_URL: http://msn:8091                       # serviço do Messenger (não oficial)
+      MSN_API_KEY: ${MSN_API_KEY:-${IG_API_KEY}}     # mesma chave por padrão
+      OLLAMA_URL: http://ollama:11434                # IA local (atendente)
+      WHISPER_URL: http://whisper:9000               # transcrição de áudios (local)
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      CRM_TOKEN: ${CRM_TOKEN:-}                      # token da IA no CRM (também dá para colar no painel)
+      BACKUP_DIR: /backups
+    volumes:
+      - zapflow_data:/data
+      - ./backups:/backups                           # backups diários aparecem nesta pasta do computador
+    depends_on:
+      evolution:
+        condition: service_started
+      ig:
+        condition: service_started
+
+  # IA local. Sem placa de vídeo roda no processador (mais lento). Com NVIDIA, os instaladores
+  # ativam a GPU sozinhos usando docker-compose.gpu.yml.
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    container_name: zapflow_ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"     # só na própria máquina
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_MAX_LOADED_MODELS: 1
+    volumes:
+      - ollama_data:/root/.ollama
+
+  # Acesso de fora do escritório (opcional). Liga com ligar-acesso-remoto.bat; o link aparece em Configurações.
+  tunnel:
+    image: ${TUNNEL_IMAGE:-cloudflare/cloudflared:latest}
+    container_name: zapflow_tunnel
+    restart: unless-stopped
+    profiles: ["remoto"]
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://zapflow:3000
+    depends_on:
+      - zapflow
+
+  # Transcreve os áudios que os clientes mandam (Whisper, roda na própria máquina).
+  whisper:
+    image: ${WHISPER_IMAGE:-onerahmet/openai-whisper-asr-webservice:latest}
+    container_name: zapflow_whisper
+    restart: unless-stopped
+    environment:
+      ASR_ENGINE: faster_whisper
+      ASR_MODEL: ${WHISPER_MODEL:-small}             # small = bom em português e leve; base = mais rápido; medium = melhor (pede GPU)
+      ASR_MODEL_PATH: /data/whisper
+    volumes:
+      - whisper_data:/data/whisper
+
+  # Instagram NÃO OFICIAL (login com usuário e senha, via instagrapi). Só acessível pela rede interna do Docker.
+  ig:
+    build: ./ig
+    container_name: zapflow_ig
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      IG_API_KEY: ${IG_API_KEY}
+    volumes:
+      - ig_data:/data/ig                             # sessões das contas (mantém logado)
+
+  evolution:
+    image: ${EVOLUTION_IMAGE:-evoapicloud/evolution-api:latest}
+    container_name: evolution_api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${EVOLUTION_PORT:-8080}:8080"     # só acessível na própria máquina (Manager em /manager)
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+      SERVER_TYPE: http
+      SERVER_PORT: 8080
+      SERVER_URL: http://localhost:${EVOLUTION_PORT:-8080}
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
+      # INFO deixa o Evolution registrar as quedas e reconexões do WhatsApp no log do container.
+      # Sem isso (ERROR,WARN) a causa da queda fica invisível.
+      LOG_LEVEL: INFO
+      DEL_INSTANCE: "false"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${POSTGRES_PASSWORD}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: zapflow
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      DATABASE_SAVE_DATA_LABELS: "false"
+      DATABASE_SAVE_DATA_HISTORIC: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_REDIS_SAVE_INSTANCES: "false"
+      CACHE_LOCAL_ENABLED: "false"
+      WEBSOCKET_ENABLED: "false"
+      QRCODE_LIMIT: 30
+      CONFIG_SESSION_PHONE_CLIENT: ZapFlow
+      CONFIG_SESSION_PHONE_NAME: Chrome
+    volumes:
+      - evolution_instances:/evolution/instances
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  postgres:
+    image: postgres:15
+    container_name: evolution_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: evolution
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: evolution_redis
+    restart: unless-stopped
+    command: redis-server --save 60 1 --appendonly yes
+    volumes:
+      - redis_data:/data
+
+volumes:
+  whisper_data:
+  ollama_data:
+  zapflow_data:
+  ig_data:
+  evolution_instances:
+  postgres_data:
+  redis_data:
