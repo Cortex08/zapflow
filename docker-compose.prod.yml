@@ -39,7 +39,9 @@ services:
       BACKUP_DIR: /backups
       # Domínio fixo (meuzapflow.tech) + qualquer subdomínio de empresa (*.meuzapflow.tech):
       # lidos pelo "proxy"/"proxy-acme" abaixo pra gerar automaticamente o certificado HTTPS
-      # (incluindo o coringa) e rotear esses domínios pra este container.
+      # (incluindo o coringa) e rotear esses domínios pra este container. O próprio app
+      # também lê PANEL_DOMAIN (server.js) pra saber separar o subdomínio de cada empresa.
+      PANEL_DOMAIN: ${PANEL_DOMAIN:-meuzapflow.tech}
       VIRTUAL_HOST: ${PANEL_DOMAIN:-meuzapflow.tech},*.${PANEL_DOMAIN:-meuzapflow.tech}
       VIRTUAL_PORT: "3000"
       LETSENCRYPT_HOST: ${PANEL_DOMAIN:-meuzapflow.tech},*.${PANEL_DOMAIN:-meuzapflow.tech}

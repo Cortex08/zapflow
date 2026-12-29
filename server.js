@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
+import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
+import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, DEFAULT_SLUG, DEFAULT_COMPANY_ID } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
 import { evo, EvoError } from './lib/evo.js';
 import { sleep, rand, enc, today, tzOffsetMs, normalizePhone, parseContacts } from './lib/util.js';
@@ -35,6 +36,16 @@ const __dir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dir, 'public');
 const PORT = +process.env.PORT || 3000;
 const VERSION = '1.0.0';
+// Domínio fixo do SaaS (meuzapflow.tech): o apex e "www" mostram a landing/painel da empresa
+// "default" (cliente que já existia antes do multi-empresa); qualquer outro subdomínio
+// (<slug>.meuzapflow.tech) é resolvido pra uma empresa cadastrada — ou 404, se não existir.
+const PANEL_DOMAIN = (process.env.PANEL_DOMAIN || 'meuzapflow.tech').toLowerCase();
+function resolveTenant(hostHeader) {
+  const host = String(hostHeader || '').split(':')[0].toLowerCase();
+  if (!host || host === PANEL_DOMAIN || host === 'www.' + PANEL_DOMAIN || !host.endsWith('.' + PANEL_DOMAIN)) return getCompanyById(DEFAULT_COMPANY_ID);
+  const slug = host.slice(0, -(('.' + PANEL_DOMAIN).length));
+  return getCompanyBySlug(slug) || null; // subdomínio desconhecido: null (404), nunca cai no default — isolamento também vale pra "empresa não existe"
+}
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (m, s = 400) => { throw new HttpError(s, m); };
@@ -66,6 +77,20 @@ POST('/api/login', async ({ body, ip, remoto }) => {
   if (remoto && (pass.length < 8 || pass === 'admin123')) bad('Por segurança, para entrar de fora do escritório a senha precisa ter 8+ caracteres. Troque a senha no computador do escritório.', 403);
   tries.delete(ip); run('UPDATE users SET last_login=? WHERE id=?', Date.now(), u.id);
   return { token: signToken(u.username), user: u.username, nome: u.nome || u.username, role: u.role || 'admin', avatar_url: u.avatar_url || '' };
+}, { open: true });
+
+// Cadastro de empresa nova (SaaS): dá o primeiro login (dono da empresa) e devolve o
+// subdomínio dela (gerado sozinho a partir do nome). Fica aberto na raiz/apex do domínio —
+// é lá que mora a landing page/cadastro, não dentro do painel de nenhuma empresa específica.
+POST('/api/empresas', ({ body }) => {
+  const name = String(body.empresa || '').trim(), email = String(body.email || '').trim().toLowerCase(), pass = String(body.senha || '');
+  if (!name) bad('Informe o nome da empresa');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad('Informe um e-mail válido');
+  if (pass.length < 8) bad('A senha precisa ter ao menos 8 caracteres');
+  const c = createCompany({ name, email });
+  initCompanyDatabase(c.id, { username: email, password: pass });
+  const dominio = `${c.slug}.${PANEL_DOMAIN}`;
+  return { ok: true, slug: c.slug, dominio, url: `https://${dominio}/` };
 }, { open: true });
 // antes isso sempre respondia {ok:true} sem checar nada de verdade — e o HEALTHCHECK do
 // Dockerfile só olha o código HTTP (`wget ... || exit 1`), não o corpo da resposta, então nem
@@ -1026,7 +1051,7 @@ const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv', txt: 'text/plain', zip: 'application/zip' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'" };
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
   const cf = req.headers['cf-connecting-ip']; const remoto = !!cf;               // veio pelo acesso remoto (Cloudflare Tunnel)
   const ip = String(cf || req.socket.remoteAddress || '');
@@ -1075,9 +1100,9 @@ const server = http.createServer(async (req, res) => {
       if (out === RAW) return; return json(res, 200, out ?? { ok: true });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Método não permitido' });
-    // Landing page de vendas na raiz do domínio (meuzapflow.tech); o painel/app em si
-    // continua em /index.html, sem mudar nenhuma rota que ele já usa (dez/2026).
-    if (p === '/') { const l = path.join(PUBLIC, 'landing.html'); res.writeHead(200, { 'Content-Type': MIME.html, 'Cache-Control': 'no-cache' }); fs.createReadStream(l).pipe(res); return; }
+    // Landing page de vendas só na raiz do domínio PRINCIPAL (meuzapflow.tech); o subdomínio
+    // de cada empresa (<slug>.meuzapflow.tech) abre direto no painel/app (dez/2026).
+    if (p === '/' && currentCompanyId() === DEFAULT_COMPANY_ID) { const l = path.join(PUBLIC, 'landing.html'); res.writeHead(200, { 'Content-Type': MIME.html, 'Cache-Control': 'no-cache' }); fs.createReadStream(l).pipe(res); return; }
     let f = path.normalize(path.join(PUBLIC, p === '/' ? 'index.html' : p));
     if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUBLIC, 'index.html');
     res.writeHead(200, { 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); fs.createReadStream(f).pipe(res);
@@ -1086,6 +1111,13 @@ const server = http.createServer(async (req, res) => {
     if (e instanceof HttpError) return json(res, e.status, { error: e.message });
     log('error', 'http', `${req.method} ${p}: ${e.stack || e.message}`); json(res, 500, { error: 'Erro interno: ' + e.message });
   }
+}
+
+const server = http.createServer((req, res) => {
+  const company = resolveTenant(req.headers.host);
+  if (!company) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Empresa não encontrada' })); }
+  if (company.status !== 'ativa') { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Esta empresa está desativada' })); }
+  withCompany(company.id, () => handleRequest(req, res));
 });
 
 /* ---------- rotinas de fundo ---------- */
