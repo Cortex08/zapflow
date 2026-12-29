@@ -703,3 +703,35 @@ tbody tr:hover td{background:rgba(255,255,255,.035)}
 .tag.gersug{order:9;margin-left:auto;cursor:pointer;color:var(--info);border-color:rgba(142,199,255,.35);background:rgba(142,199,255,.06);font:inherit;font-size:11px;font-weight:600;display:inline-flex;align-items:center;gap:4px}
 .tag.gersug svg{width:12px;height:12px}
 .tag.gersug:hover{background:rgba(142,199,255,.16);border-color:rgba(142,199,255,.6)}
+
+/* Cérebro: galáxia de pontinhos — cada um é uma troca real que a IA estudou (public/app.js cerebroCard) */
+.cer-galaxia{position:relative;height:320px;border-radius:16px;overflow:hidden;cursor:default;
+  background:
+    radial-gradient(60% 55% at 50% 46%,rgba(142,199,255,.10),transparent 70%),
+    radial-gradient(40% 45% at 30% 65%,rgba(229,172,76,.07),transparent 70%),
+    radial-gradient(45% 45% at 72% 32%,rgba(49,209,131,.06),transparent 70%),
+    var(--bg2);
+  border:1px solid var(--edge)}
+html[data-theme="light"] .cer-galaxia{
+  background:
+    radial-gradient(60% 55% at 50% 46%,rgba(23,102,207,.08),transparent 70%),
+    radial-gradient(40% 45% at 30% 65%,rgba(229,172,76,.08),transparent 70%),
+    radial-gradient(45% 45% at 72% 32%,rgba(49,209,131,.07),transparent 70%),
+    var(--bg2)}
+.cer-galaxia .cer-vazio{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  color:var(--dim);font:13px var(--f-mono);text-align:center;padding:0 30px}
+.cer-dot{position:absolute;width:var(--sz,3px);height:var(--sz,3px);margin:calc(var(--sz,3px)/-2) 0 0 calc(var(--sz,3px)/-2);
+  border-radius:50%;background:var(--info);box-shadow:0 0 6px 1px rgba(142,199,255,.55);cursor:pointer;
+  animation:cerTwinkle 3.4s ease-in-out infinite;animation-delay:var(--dl,0s);transition:transform .15s}
+.cer-dot.edi{background:var(--warn);box-shadow:0 0 8px 2px rgba(229,172,76,.6)}
+.cer-dot:hover{transform:scale(1.8)}
+.cer-dot.sel{transform:scale(2.2);box-shadow:0 0 0 3px rgba(255,255,255,.25),0 0 10px 3px currentColor}
+@keyframes cerTwinkle{0%,100%{opacity:.55}50%{opacity:1}}
+@media (prefers-reduced-motion: reduce){.cer-dot{animation:none}}
+.cer-legenda{display:flex;gap:16px;flex-wrap:wrap;font:12px var(--f-mono);color:var(--mut);margin-top:8px}
+.cer-legenda span{display:inline-flex;align-items:center;gap:6px}
+.cer-legenda i{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--info);box-shadow:0 0 5px 1px rgba(142,199,255,.55)}
+.cer-legenda i.edi{background:var(--warn);box-shadow:0 0 5px 1px rgba(229,172,76,.6)}
+.cer-detalhe{border:1px solid var(--edge);border-radius:14px;padding:14px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.018));
+  margin-top:10px}
+.cer-detalhe .mut{color:var(--dim);font:12px var(--f-mono)}

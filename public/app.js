@@ -1894,15 +1894,36 @@ const IA_VIEW = {
 };
 /* "Cérebro": a IA aprende com as conversas dos atendentes (lib/estudo.js) */
 let EST_POLL = null;
+let CER_ITENS = [];   // itens por trás dos pontinhos da galáxia (closure p/ o clique, não vai no DOM)
+// número pseudo-aleatório estável por índice — mesma posição sempre que redesenha, sem "pular"
+function cerFrac(n) { n = n - Math.floor(n); return n < 0 ? n + 1 : n; }
+function cerSeed(i, salt) { return cerFrac(Math.sin(i * 12.9898 + salt) * 43758.5453); }
+function cerebroGalaxia(pares, edicoes) {
+  CER_ITENS = [...(pares || []).map(x => ({ tipo: 'resp', ...x })), ...(edicoes || []).map(x => ({ tipo: 'edi', ...x }))];
+  if (!CER_ITENS.length) return '<div class="cer-vazio">Ainda não tem conversa suficiente pra desenhar o mapa. Assim que a equipe for respondendo, cada troca vira um pontinho aqui.</div>';
+  const lobes = [[50, 47], [32, 63], [69, 35]]; // 3 "nuvens" sobrepostas, pra ficar orgânico, não um círculo perfeito
+  return CER_ITENS.map((it, i) => {
+    const lobe = lobes[Math.floor(cerSeed(i, 7) * lobes.length)];
+    const ang = cerSeed(i, 1) * Math.PI * 2, rad = Math.sqrt(cerSeed(i, 2)) * 33;
+    const x = Math.max(2, Math.min(98, lobe[0] + Math.cos(ang) * rad));
+    const y = Math.max(3, Math.min(97, lobe[1] + Math.sin(ang) * rad * .78));
+    const sz = it.tipo === 'edi' ? 6 + cerSeed(i, 3) * 3 : 2.6 + cerSeed(i, 4) * 3;
+    const dl = (cerSeed(i, 5) * 3.4).toFixed(2);
+    return `<i class="cer-dot ${it.tipo}" data-i="${i}" style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--sz:${sz.toFixed(1)}px;--dl:${dl}s"></i>`;
+  }).join('');
+}
+function cerebroDetalhe(it, nm) {
+  if (!it) return '<span class="mut">Clica num pontinho da galáxia pra ver a troca real por trás dele.</span>';
+  return `<div class="bub in" style="max-width:100%"><b>Cliente:</b> ${esc(it.cliente || '(sem mensagem antes)')}</div>
+    ${it.ia ? `<div class="bub out mut" style="max-width:100%;margin-top:6px"><b>${nm} tinha sugerido:</b> ${esc(it.ia)}</div>` : ''}
+    <div class="bub out" style="max-width:100%;margin-top:6px"><b>${it.ia ? 'A equipe mandou' : 'Atendente respondeu'}:</b> ${esc(it.equipe)}</div>`;
+}
 async function cerebroCard() {
   const el = $('#cerebrocard'); if (!el) return;
   if (typing(el)) return;   // não apaga o que a pessoa está editando
   const d = await api('/ia/estudo');
   const nm = esc(S.iaNome || 'A IA'), disp = d.disponivel || {};
-  const exemploBloco = (titulo, lista, campos) => !lista.length ? '' : `<div class="field"><label>${titulo}</label><div class="stack" style="gap:8px">${lista.map(x => `
-    <div class="bub in" style="max-width:100%"><b>Cliente:</b> ${esc(campos(x).cliente || '(sem mensagem antes)')}</div>
-    ${campos(x).ia ? `<div class="bub out mut" style="max-width:100%"><b>${nm} tinha sugerido:</b> ${esc(campos(x).ia)}</div>` : ''}
-    <div class="bub out" style="max-width:100%"><b>${campos(x).ia ? 'A equipe mandou' : 'Atendente respondeu'}:</b> ${esc(campos(x).equipe)}</div>`).join('<hr style="border-color:var(--line);opacity:.4;margin:4px 0">')}</div></div>`;
+  const total = (d.exemplos || []).length + (d.exemplosEditados || []).length;
   el.innerHTML = `<h3>${ic('bot', 'sm')}Cérebro — o que ${nm} aprendeu</h3>
     <div class="hint">${nm} lê como os atendentes respondem os clientes (pelo painel e pelo celular do número) e as sugestões dela que vocês editaram antes de mandar — e passa a atender do mesmo jeito: tom, frases, ordem das perguntas, respostas das dúvidas comuns. As <b>regras da imobiliária</b> e as informações oficiais continuam valendo mais que o estudo. Telefone, e-mail e links de cliente são apagados antes de ela estudar, e ela é instruída a não guardar nome de ninguém.</div>
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
@@ -1913,12 +1934,16 @@ async function cerebroCard() {
       <button type="button" class="btn pri" data-act="cer-agora" ${d.estudando ? 'disabled' : ''} style="margin-left:auto">${ic('bot', 'sm')}${d.estudando ? 'Estudando…' : 'Estudar agora'}</button></div>
     <div class="field"><label for="cer_txt">O guia que ela escreveu (dá pra editar)</label><textarea class="in" id="cer_txt" style="min-height:220px" placeholder="Depois do primeiro estudo aparece aqui o guia que ela escreveu sobre como a equipe atende.">${esc(d.texto || '')}</textarea><span class="hint">É isso que entra no prompt dela. Se algo estiver errado, corrija aqui e salve — no próximo estudo ela parte do seu texto.</span></div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-act="cer-salvar">${ic('check', 'sm')}Salvar texto</button>${(d.versoes || []).length > 1 ? `<select class="in" id="cer_ver" style="max-width:320px"><option value="">Voltar pra uma versão anterior…</option>${d.versoes.slice(1).map(v => `<option value="${v.id}">${fdt(v.criado_em)} · ${v.origem === 'editado' ? 'editado à mão' : v.respostas + ' respostas estudadas'}</option>`).join('')}</select>` : ''}</div>
-    ${exemploBloco(`Exemplos reais que ela está estudando (nomes, telefones e links já removidos)`, d.exemplos || [], x => ({ cliente: x.cliente, equipe: x.equipe }))}
-    ${exemploBloco(`Correções que a equipe fez nas sugestões dela`, d.exemplosEditados || [], x => ({ cliente: x.cliente, ia: x.ia, equipe: x.equipe }))}`;
+    <div class="field"><label>O mapa do que ela estudou</label>
+      <div class="cer-galaxia" id="cer_galaxia">${cerebroGalaxia(d.exemplos, d.exemplosEditados)}</div>
+      <div class="cer-legenda"><span><i></i>${total ? CER_ITENS.filter(x => x.tipo === 'resp').length : 0} resposta(s) real(is) da equipe</span><span><i class="edi"></i>${CER_ITENS.filter(x => x.tipo === 'edi').length} correção(ões) numa sugestão dela</span>${total ? '<span>clica num pontinho pra ler a troca</span>' : ''}</div>
+      <div class="cer-detalhe" id="cer_detalhe">${cerebroDetalhe(null, nm)}</div>
+    </div>`;
   const liga = (id, chave, msgOn, msgOff) => { const i = $('#' + id, el); if (i) i.onchange = async () => { try { await PUT('/ia', { [chave]: i.checked ? '1' : '0' }); toast(i.checked ? msgOn : msgOff); } catch (e) { toast(e.message, true); } cerebroCard().catch(() => {}); }; };
   liga('cer_on', 'ia_estudo_on', 'Ela volta a usar o que aprendeu', 'Ela parou de usar o estudo (as respostas voltam ao jeito padrão)');
   liga('cer_auto', 'ia_estudo_auto', 'Ela vai estudar sozinha toda madrugada', 'Estudo automático desligado — só pelo botão');
   const ver = $('#cer_ver', el); if (ver) ver.onchange = async () => { if (!ver.value) return; if (!confirm('Voltar pra essa versão do estudo? Ela passa a usar esse texto agora.')) { ver.value = ''; return; } try { await POST(`/ia/estudo/versao/${ver.value}`); toast('Versão restaurada'); } catch (e) { toast(e.message, true); } cerebroCard().catch(() => {}); };
+  const gal = $('#cer_galaxia', el); if (gal) gal.onclick = (e) => { const dot = e.target.closest('.cer-dot'); if (!dot) return; gal.querySelectorAll('.cer-dot.sel').forEach(n => n.classList.remove('sel')); dot.classList.add('sel'); const det = $('#cer_detalhe', el); if (det) det.innerHTML = cerebroDetalhe(CER_ITENS[+dot.dataset.i], nm); };
   clearTimeout(EST_POLL); if (d.estudando) EST_POLL = setTimeout(() => { if ($('#cerebrocard')) cerebroCard().then(() => { if (!$('#cerebrocard [data-act="cer-agora"][disabled]')) toast(`${S.iaNome || 'A IA'} terminou de estudar`); }).catch(() => {}); }, 4000);
 }
 async function vcCard() {
