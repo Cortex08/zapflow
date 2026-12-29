@@ -37,12 +37,53 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
       CRM_TOKEN: ${CRM_TOKEN:-}
       BACKUP_DIR: /backups
+      # Domínio fixo (meuzapflow.tech): lidos pelo "proxy"/"proxy-acme" abaixo pra gerar
+      # automaticamente o certificado HTTPS e rotear esse domínio pra este container.
+      VIRTUAL_HOST: ${PANEL_DOMAIN:-meuzapflow.tech}
+      VIRTUAL_PORT: "3000"
+      LETSENCRYPT_HOST: ${PANEL_DOMAIN:-meuzapflow.tech}
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-eloagencyy@gmail.com}
     volumes:
       - zapflow_data:/data
       - ./backups:/backups
     depends_on:
       - evolution
       - ig
+      - proxy
+
+  # Domínio fixo com HTTPS automático (meuzapflow.tech → 189.73.134.4), sem precisar de
+  # nginx/certbot manual: o "proxy" escuta 80/443 e o "proxy-acme" emite/renova o certificado
+  # Let's Encrypt sozinho, olhando as env vars VIRTUAL_HOST/LETSENCRYPT_HOST do serviço zapflow
+  # acima. O túnel Cloudflare ("tunnel") continua ativo como acesso alternativo.
+  proxy:
+    image: ${PROXY_IMAGE:-nginxproxy/nginx-proxy:latest}
+    pull_policy: always
+    container_name: zapflow_proxy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - proxy_certs:/etc/nginx/certs:ro
+      - proxy_vhost:/etc/nginx/vhost.d
+      - proxy_html:/usr/share/nginx/html
+      - /var/run/docker.sock:/tmp/docker.sock:ro
+
+  proxy-acme:
+    image: ${PROXY_ACME_IMAGE:-nginxproxy/acme-companion:latest}
+    pull_policy: always
+    container_name: zapflow_proxy_acme
+    restart: unless-stopped
+    environment:
+      DEFAULT_EMAIL: ${LETSENCRYPT_EMAIL:-eloagencyy@gmail.com}
+      NGINX_PROXY_CONTAINER: zapflow_proxy
+    volumes_from:
+      - proxy
+    volumes:
+      - proxy_acme:/etc/acme.sh
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - proxy
 
   # Acesso de fora pelo Cloudflare Tunnel: nenhuma porta aberta na internet, o túnel é quem
   # puxa a conexão de dentro pra fora. O link (https://…trycloudflare.com) muda a cada
@@ -154,3 +195,7 @@ volumes:
   evolution_instances:
   postgres_data:
   redis_data:
+  proxy_certs:
+  proxy_vhost:
+  proxy_html:
+  proxy_acme:
