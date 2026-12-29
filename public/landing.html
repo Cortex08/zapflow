@@ -129,6 +129,25 @@
 
   footer{padding:56px 28px 40px;color:var(--silver-3);font-size:13.5px}
   .foot-grid{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px;border-top:1px solid var(--edge);padding-top:28px;margin-top:40px}
+
+  /* ---------- modal de cadastro ---------- */
+  .modal-overlay{position:fixed;inset:0;background:rgba(5,5,7,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:20px;z-index:100}
+  .modal-overlay.aberto{display:flex}
+  .modal-box{width:100%;max-width:420px;background:var(--panel);border:1px solid var(--edge-2);border-radius:16px;padding:28px;box-shadow:0 30px 60px -20px rgba(0,0,0,.7)}
+  .modal-box h3{font-family:var(--serif);font-size:22px;margin:0 0 6px}
+  .modal-box p.sub{color:var(--silver-2);font-size:14px;margin:0 0 20px}
+  .campo{margin-bottom:14px}
+  .campo label{display:block;font-size:13px;color:var(--silver-2);margin-bottom:6px}
+  .campo input{width:100%;background:var(--glass);border:1px solid var(--edge);border-radius:9px;padding:11px 13px;color:var(--silver);font-family:var(--sans);font-size:14.5px}
+  .campo input:focus{outline:none;border-color:var(--edge-2)}
+  .modal-erro{color:#ff9a8c;font-size:13.5px;margin:4px 0 14px;display:none}
+  .modal-erro.mostra{display:block}
+  .modal-sucesso{display:none;text-align:center}
+  .modal-sucesso.mostra{display:block}
+  .modal-sucesso .dom{font-family:var(--mono);font-size:14px;color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line);border-radius:9px;padding:10px 13px;margin:14px 0;word-break:break-all}
+  .modal-fechar{position:absolute;top:18px;right:18px;background:none;border:none;color:var(--silver-2);font-size:20px;cursor:pointer;line-height:1}
+  .modal-box{position:relative}
+  .modal-box form .btn{width:100%;justify-content:center;margin-top:4px}
 </style>
 </head>
 <body>
@@ -147,7 +166,7 @@
       </div>
       <div class="navcta">
         <a class="btn btn-ghost" href="/index.html">Entrar</a>
-        <a class="btn btn-chrome" href="https://wa.me/5511988181035?text=Quero%20conhecer%20o%20ZapFlow" style="display:none" id="nav-cta">Falar com a gente</a>
+        <button type="button" class="btn btn-chrome" data-abrir-cadastro>Criar minha conta</button>
       </div>
     </nav>
   </div>
@@ -162,8 +181,8 @@
         <h1>Sua equipe dorme.<br>O WhatsApp da sua empresa, não.</h1>
         <p class="lead">A Estela, atendente de IA do ZapFlow, conversa com cada lead que chega no WhatsApp e no Instagram, entende o que a pessoa quer e só chama sua equipe quando o cliente está pronto pra fechar.</p>
         <div class="hero-ctas">
-          <a class="btn btn-chrome" href="https://wa.me/5511988181035?text=Quero%20conhecer%20o%20ZapFlow">Falar com a gente</a>
-          <a class="btn btn-ghost" href="#como-funciona">Ver como funciona</a>
+          <button type="button" class="btn btn-chrome" data-abrir-cadastro>Criar minha conta grátis</button>
+          <a class="btn btn-ghost" href="https://wa.me/5511988181035?text=Quero%20conhecer%20o%20ZapFlow">Falar com a gente</a>
         </div>
         <p class="hero-note">Sem cartão de crédito pra conhecer. Resposta em até 1 dia útil.</p>
       </div>
@@ -357,6 +376,71 @@
     </div>
   </div>
 </footer>
+
+<div class="modal-overlay" id="modal-cadastro">
+  <div class="modal-box">
+    <button type="button" class="modal-fechar" data-fechar-cadastro aria-label="Fechar">&times;</button>
+    <div id="cadastro-form-wrap">
+      <h3>Criar minha conta</h3>
+      <p class="sub">Monta seu painel do ZapFlow em segundos, no seu próprio endereço.</p>
+      <div class="modal-erro" id="cadastro-erro"></div>
+      <form id="form-cadastro">
+        <div class="campo"><label for="c_empresa">Nome da empresa</label><input class="in" id="c_empresa" required maxlength="80" placeholder="Ex.: Padaria do Zé"></div>
+        <div class="campo"><label for="c_email">Seu e-mail</label><input class="in" id="c_email" type="email" required placeholder="voce@suaempresa.com"></div>
+        <div class="campo"><label for="c_senha">Senha</label><input class="in" id="c_senha" type="password" required minlength="8" placeholder="Pelo menos 8 caracteres"></div>
+        <button type="submit" class="btn btn-chrome" id="cadastro-btn">Criar minha conta</button>
+      </form>
+    </div>
+    <div class="modal-sucesso" id="cadastro-sucesso">
+      <h3>Pronto!</h3>
+      <p class="sub">Seu painel já está no ar, no seu próprio endereço:</p>
+      <div class="dom" id="cadastro-dominio"></div>
+      <a class="btn btn-chrome" id="cadastro-ir" href="#">Entrar no meu painel</a>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var overlay = document.getElementById('modal-cadastro');
+  var form = document.getElementById('form-cadastro');
+  var erro = document.getElementById('cadastro-erro');
+  var btn = document.getElementById('cadastro-btn');
+  var formWrap = document.getElementById('cadastro-form-wrap');
+  var sucesso = document.getElementById('cadastro-sucesso');
+
+  function abrir(){ overlay.classList.add('aberto'); erro.classList.remove('mostra'); }
+  function fechar(){ overlay.classList.remove('aberto'); }
+
+  document.querySelectorAll('[data-abrir-cadastro]').forEach(function(el){ el.addEventListener('click', abrir); });
+  document.querySelectorAll('[data-fechar-cadastro]').forEach(function(el){ el.addEventListener('click', fechar); });
+  overlay.addEventListener('click', function(e){ if (e.target === overlay) fechar(); });
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    erro.classList.remove('mostra');
+    btn.disabled = true; btn.textContent = 'Criando...';
+    fetch('/api/empresas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        empresa: document.getElementById('c_empresa').value.trim(),
+        email: document.getElementById('c_email').value.trim(),
+        senha: document.getElementById('c_senha').value
+      })
+    }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, data: d }; }); })
+      .then(function(res){
+        if (!res.ok || !res.data || !res.data.ok) throw new Error((res.data && res.data.error) || 'Não foi possível criar a conta. Tente de novo.');
+        formWrap.style.display = 'none';
+        sucesso.classList.add('mostra');
+        document.getElementById('cadastro-dominio').textContent = res.data.dominio;
+        document.getElementById('cadastro-ir').href = res.data.url;
+      })
+      .catch(function(e){ erro.textContent = e.message; erro.classList.add('mostra'); })
+      .finally(function(){ btn.disabled = false; btn.textContent = 'Criar minha conta'; });
+  });
+})();
+</script>
 
 </body>
 </html>
