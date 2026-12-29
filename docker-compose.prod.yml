@@ -64,7 +64,10 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - proxy_certs:/etc/nginx/certs:ro
+      # Sem ":ro" aqui: o proxy-acme escreve os certificados nesse volume através do
+      # "volumes_from: proxy" dele — com somente-leitura aqui, a escrita falha lá
+      # ("can't write to the '/etc/nginx/certs' directory").
+      - proxy_certs:/etc/nginx/certs
       - proxy_vhost:/etc/nginx/vhost.d
       - proxy_html:/usr/share/nginx/html
       - /var/run/docker.sock:/tmp/docker.sock:ro
