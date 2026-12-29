@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
-import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, DEFAULT_SLUG, DEFAULT_COMPANY_ID } from './lib/tenancy.js';
+import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, DEFAULT_SLUG, DEFAULT_COMPANY_ID } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
 import { evo, EvoError } from './lib/evo.js';
 import { sleep, rand, enc, today, tzOffsetMs, normalizePhone, parseContacts } from './lib/util.js';
@@ -165,6 +165,7 @@ POST('/api/instances', async ({ body }) => {
   } catch (e) { bad(e.message, 502); }
   const qr = d?.qrcode?.base64 || null;
   const r = run('INSERT INTO instances(name,label,status,qr,qr_at,daily_limit,sent_day,created_at) VALUES(?,?,?,?,?,?,?,?)', name, label, 'connecting', qr, qr ? Date.now() : 0, Math.max(1, +body.daily_limit || numS('daily_limit', 200)), today(), Date.now());
+  registerInstanceOwner(name, currentCompanyId(), 'whatsapp');
   setWebhook(name); log('info', 'conexão', `Conexão “${label}” criada, aguardando leitura do QR`); emit({ type: 'instance' });
   return instView(getInst(r.id));
 });
@@ -173,6 +174,7 @@ POST('/api/instances/sync', async () => {
   for (const it of (Array.isArray(d) ? d : [])) {
     const name = it.name || it.instance?.instanceName; if (!name || q1('SELECT id FROM instances WHERE name=?', name)) continue;
     const r = run('INSERT INTO instances(name,label,status,daily_limit,sent_day,created_at) VALUES(?,?,?,?,?,?)', name, name, 'connecting', numS('daily_limit', 200), today(), Date.now());
+    registerInstanceOwner(name, currentCompanyId(), 'whatsapp');
     await applyState(getInst(r.id), it.connectionStatus || it.instance?.status); setWebhook(name); imported++;
   }
   if (imported) { log('info', 'conexão', `${imported} instância(s) importada(s) da Evolution`); emit({ type: 'instance' }); }
@@ -203,10 +205,10 @@ POST('/api/instances/:id/logout', async ({ params }) => {
 });
 DEL('/api/instances/:id', async ({ params }) => {
   const i = need(getInst(params.id), 'Conexão não encontrada');
-  if (i.channel === 'instagram') { await logoutAccount(i); run("DELETE FROM campaigns WHERE kind='auto' AND id IN (SELECT campaign_id FROM ig_automations WHERE instance_id=?)", i.id); run('DELETE FROM instances WHERE id=?', i.id); log('info', 'conexão', `Conta @${i.ig_user} excluída`); emit({ type: 'instance' }); return { ok: true }; }
+  if (i.channel === 'instagram') { await logoutAccount(i); run("DELETE FROM campaigns WHERE kind='auto' AND id IN (SELECT campaign_id FROM ig_automations WHERE instance_id=?)", i.id); run('DELETE FROM instances WHERE id=?', i.id); unregisterInstanceOwner(i.name); log('info', 'conexão', `Conta @${i.ig_user} excluída`); emit({ type: 'instance' }); return { ok: true }; }
   try { await evo('DELETE', '/instance/logout/' + enc(i.name)); } catch {}
   try { await evo('DELETE', '/instance/delete/' + enc(i.name)); } catch {}
-  run('DELETE FROM instances WHERE id=?', i.id); log('info', 'conexão', `Conexão “${i.label}” excluída`); emit({ type: 'instance' }); return { ok: true };
+  run('DELETE FROM instances WHERE id=?', i.id); unregisterInstanceOwner(i.name); log('info', 'conexão', `Conexão “${i.label}” excluída`); emit({ type: 'instance' }); return { ok: true };
 });
 
 /* ---------- downloads embutidos (instalação) ---------- */
@@ -887,6 +889,7 @@ POST('/api/ig/accounts', async ({ body }) => igWrap(async () => {
   const proxy = String(body.proxy || '').trim(); if (proxy && !/^(https?|socks5h?):\/\//i.test(proxy)) bad('Proxy deve começar com http://, https:// ou socks5://');
   const name = `ig-${username.replace(/[^a-z0-9]/g, '')}-${crypto.randomBytes(2).toString('hex')}`; const label = String(body.label || '').trim().slice(0, 60) || '@' + username;
   const r = run("INSERT INTO instances(name,label,status,daily_limit,sent_day,created_at,channel,ig_user,ig_pass,ig_proxy) VALUES(?,?,?,?,?,?,'instagram',?,?,?)", name, label, 'connecting', Math.max(1, +body.daily_limit || 40), today(), Date.now(), username, encryptPass(pass), proxy || null);
+  registerInstanceOwner(name, currentCompanyId(), 'instagram');
   const i = getInst(r.id); let login; try { login = await loginAccount(i, { password: pass, code: body.code }); } catch (e) { login = { status: 'error', message: e.message }; }
   emit({ type: 'instance' }); return { account: instView(getInst(r.id)), login };
 }));
@@ -912,6 +915,7 @@ POST('/api/msn/accounts', async ({ body }) => msnWrap(async () => {
   const label = String(body.label || '').trim().slice(0, 60) || email || 'Messenger';
   const r = run("INSERT INTO instances(name,label,status,daily_limit,sent_day,created_at,channel,msn_email,msn_pass,msn_cookie,msn_proxy) VALUES(?,?,?,?,?,?,'messenger',?,?,?,?)",
     name, label, 'connecting', Math.max(1, +body.daily_limit || 40), today(), Date.now(), email || null, pass ? encryptMsn(pass) : null, cookie ? encryptMsn(cookie) : null, proxy || null);
+  registerInstanceOwner(name, currentCompanyId(), 'messenger');
   const i = getInst(r.id); let login; try { login = await msnLogin(i, { password: pass || undefined, cookie: cookie || undefined }); } catch (e) { login = { status: 'error', message: e.message }; }
   emit({ type: 'instance' }); return { account: instView(getInst(r.id)), login };
 }));
@@ -1058,13 +1062,35 @@ async function handleRequest(req, res) {
   for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
   try {
     if (p === '/webhook/evolution' && req.method === 'POST') {
-      const k = url.searchParams.get('k') || '', real = getS('webhook_secret');
-      if (k.length !== real.length || !crypto.timingSafeEqual(Buffer.from(k), Buffer.from(real))) {
-        logOnce('wh401', 'warn', 'webhook', 'Webhook recusado: a chave não confere. A Evolution está mandando para um endereço/chave antigo — regrave o webhook nas Conexões.');
-        return json(res, 401, { error: 'unauthorized' });
+      // A Evolution sempre chama esse endereço pelo nome interno do Docker (não por um
+      // subdomínio de empresa), então a empresa "atual" já resolvida pelo Host não serve aqui
+      // — tem que descobrir de qual empresa é a CONEXÃO (campo "instance" do corpo) e trocar
+      // de contexto pra ela antes de checar a chave e processar o evento.
+      const body = JSON.parse((await readBody(req, 30e6)).toString() || '{}');
+      const rawName = body.instance || body.instanceName || body.data?.instance || body.data?.instanceName;
+      const name = typeof rawName === 'string' ? rawName : rawName?.instanceName;
+      if (!name) { res.writeHead(200).end('ok'); return; }
+      let companyId = instanceIndexOf(name);
+      if (companyId == null) {
+        // conexão criada antes do multi-empresa existir (ou índice perdido): só a empresa
+        // "default" tinha instâncias nessa época — confirma lá e já aproveita pra reindexar.
+        const existsOnDefault = withCompany(DEFAULT_COMPANY_ID, () => q1('SELECT id FROM instances WHERE name=?', name));
+        if (existsOnDefault) { companyId = DEFAULT_COMPANY_ID; registerInstanceOwner(name, DEFAULT_COMPANY_ID, 'whatsapp'); }
       }
-      const body = JSON.parse((await readBody(req, 30e6)).toString() || '{}'); res.writeHead(200).end('ok');
-      handleWebhook(body).catch(e => log('error', 'webhook', e.message)); return;
+      if (companyId == null) {
+        logOnce('inst:' + name, 'warn', 'webhook', `Chegou evento de uma conexão que o ZapFlow não conhece: "${name}"`);
+        res.writeHead(200).end('ok'); return;
+      }
+      withCompany(companyId, () => {
+        const k = url.searchParams.get('k') || '', real = getS('webhook_secret');
+        if (k.length !== real.length || !crypto.timingSafeEqual(Buffer.from(k), Buffer.from(real))) {
+          logOnce('wh401', 'warn', 'webhook', 'Webhook recusado: a chave não confere. A Evolution está mandando para um endereço/chave antigo — regrave o webhook nas Conexões.');
+          return json(res, 401, { error: 'unauthorized' });
+        }
+        res.writeHead(200).end('ok');
+        handleWebhook(body).catch(e => log('error', 'webhook', e.message));
+      });
+      return;
     }
     // foto de perfil: diferente do /uploads (conversa, privado), essa é servida SEM login —
     // precisa aparecer na telinha "quem está atendendo?" antes da pessoa entrar.
