@@ -1075,6 +1075,9 @@ const server = http.createServer(async (req, res) => {
       if (out === RAW) return; return json(res, 200, out ?? { ok: true });
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Método não permitido' });
+    // Landing page de vendas na raiz do domínio (meuzapflow.tech); o painel/app em si
+    // continua em /index.html, sem mudar nenhuma rota que ele já usa (dez/2026).
+    if (p === '/') { const l = path.join(PUBLIC, 'landing.html'); res.writeHead(200, { 'Content-Type': MIME.html, 'Cache-Control': 'no-cache' }); fs.createReadStream(l).pipe(res); return; }
     let f = path.normalize(path.join(PUBLIC, p === '/' ? 'index.html' : p));
     if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUBLIC, 'index.html');
     res.writeHead(200, { 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); fs.createReadStream(f).pipe(res);
