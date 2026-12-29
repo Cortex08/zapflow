@@ -6,6 +6,7 @@
 services:
   zapflow:
     image: ${ZAPFLOW_IMAGE}
+    pull_policy: always
     container_name: zapflow
     restart: unless-stopped
     ports:
@@ -46,6 +47,7 @@ services:
 
   ig:
     image: ${IG_IMAGE}
+    pull_policy: always
     container_name: zapflow_ig
     restart: unless-stopped
     environment:
