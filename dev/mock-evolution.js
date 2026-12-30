@@ -77,6 +77,11 @@ const srv = http.createServer(async (req, res) => {
   if (g === 'message') {
     if (!I || I.state !== 'open') return send(400, { status: 400, error: 'Bad Request', response: { message: ['Connection Closed'] } });
     const number = body.number || ''; if (String(number).endsWith('9999')) return send(400, { status: 400, error: 'Bad Request', response: { message: [{ jid: number + '@s.whatsapp.net', exists: false, number }] } });
+    // termina em 3333 (mesma regra do mock de whatsappNumbers acima): celular antigo que o
+    // WhatsApp só reconhece SEM o 9 — a Evolution recusa o ENVIO de verdade (não só a checagem em
+    // massa) quando chega com o 9 (13 dígitos). Serve pra testar o fallback em instances.js
+    // (sendText/sendMedia), que é um bug separado do fallback já testado em worker.js.
+    if (String(number).endsWith('3333') && String(number).length === 13) return send(400, { status: 400, error: 'Bad Request', response: { message: [{ jid: number + '@s.whatsapp.net', exists: false, number }] } });
     const id = 'MOCK' + Math.random().toString(36).slice(2, 10).toUpperCase(); sent.push({ name: decodeURIComponent(name), act, number, text: body.text || body.caption || '', id });
     setTimeout(() => hook(decodeURIComponent(name), 'messages.update', { keyId: id, remoteJid: number + '@s.whatsapp.net', fromMe: true, status: 'DELIVERY_ACK' }), 200);
     setTimeout(() => hook(decodeURIComponent(name), 'messages.update', { keyId: id, remoteJid: number + '@s.whatsapp.net', fromMe: true, status: 'READ' }), 600);
