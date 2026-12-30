@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import dns from 'node:dns';
 import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
 import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, renameCompanySlug, DEFAULT_SLUG, DEFAULT_COMPANY_ID, forEachCompany, forEachCompanyAsync } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
@@ -1101,8 +1102,27 @@ const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-re
 // último, nunca o primeiro) — ou pelo túnel de acesso remoto opcional (Cloudflare), que manda o
 // IP de verdade em Cf-Connecting-Ip. Sem nenhum dos dois (ex.: rodando sem Docker, local), cai
 // pro endereço do socket mesmo.
+// Cf-Connecting-Ip só pode ser confiado quando a conexão chegou de verdade pelo container do
+// túnel (zapflow_tunnel) — senão qualquer um de fora, batendo direto no domínio público (sem
+// passar pelo Cloudflare de verdade), inventa esse cabeçalho na mão com o IP do escritório e
+// fura a restrição de IP inteira, inclusive a liberação de admin. A porta do zapflow só é
+// alcançável de dentro da rede do Docker (127.0.0.1 + os dois containers de entrada), então o
+// IP que o socket mostra (req.socket.remoteAddress) nunca pode ser forjado por quem está de
+// fora — só confiamos no cabeçalho se esse IP bater com o do container do túnel agora mesmo.
+let tunnelIps = new Set();
+function atualizarIpsTunel() {
+  dns.resolve4('zapflow_tunnel', (err, addrs) => { if (!err && addrs && addrs.length) tunnelIps = new Set(addrs); });
+}
+atualizarIpsTunel();
+setInterval(atualizarIpsTunel, 30000).unref();
+
 function clientIp(req) {
-  const cf = req.headers['cf-connecting-ip']; if (cf) return String(cf).trim();
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) {
+    const peer = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    if (tunnelIps.has(peer)) return String(cf).trim();
+    // cabeçalho presente mas quem conectou não foi o container do túnel: ignora (forjado)
+  }
   const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
   if (xff.length) return xff[xff.length - 1];
   return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');

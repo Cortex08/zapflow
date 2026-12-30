@@ -82,6 +82,14 @@ try {
   const ipFaixa = await api('GET', '/equipe', undefined, { ip: '203.0.113.20', tok: tokenAtend }); ok(ipFaixa.s === 200, 'IP dentro da faixa CIDR (203.0.113.16/28) → liberado');
   const ipForaFaixa = await api('GET', '/equipe', undefined, { ip: '203.0.113.32', tok: tokenAtend }); ok(ipForaFaixa.s === 403, 'IP fora da faixa CIDR → bloqueado');
   const spoof = await api('GET', '/equipe', undefined, { headers: { 'X-Forwarded-For': '203.0.113.9, 8.8.8.8' }, tok: tokenAtend }); ok(spoof.s === 403, 'pega sempre o ÚLTIMO IP da lista (o que o proxy acrescentou), não o primeiro (que o cliente pode inventar)');
+  // Falha de segurança real encontrada e corrigida: clientIp() confiava em Cf-Connecting-Ip
+  // sem checar quem conectou de verdade — qualquer um de fora, batendo direto no domínio
+  // (sem passar pelo túnel Cloudflare de verdade), podia inventar esse cabeçalho com o IP do
+  // escritório e furar a restrição inteira (admin incluso). Agora só é aceito quando o socket
+  // que conectou é mesmo o container do túnel (zapflow_tunnel) — neste teste local, sem esse
+  // container, o cabeçalho tem que ser sempre ignorado.
+  const cfForjado = await api('GET', '/equipe', undefined, { headers: { 'Cf-Connecting-Ip': '203.0.113.9' }, tok: tokenAtend });
+  ok(cfForjado.s === 403, 'Cf-Connecting-Ip forjado (sem vir de verdade do container do túnel) não libera nada');
 
   console.log('Rotas que precisam continuar sempre abertas');
   const settingsComToken = await api('GET', '/settings', undefined, { ip: '203.0.113.9' });

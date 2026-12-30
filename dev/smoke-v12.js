@@ -54,8 +54,13 @@ try {
   ok((await call('', 'POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { 'cf-connecting-ip': '200.1.1.1' })).s === 200, 'de fora: senha forte entra');
   await api('PATCH', '/users/' + (await api('GET', '/users')).d.find(u => u.username === 'joao').id, { password: '12345678' });
   ok((await call('', 'POST', '/login', { username: 'joao', password: '12345678' }, { 'cf-connecting-ip': '200.1.1.2' })).s === 200, 'de fora: 8+ caracteres entra');
-  let bl = 0; for (let k = 0; k < 11; k++) { const r = await call('', 'POST', '/login', { username: 'admin', password: 'errada' }, { 'cf-connecting-ip': '200.9.9.9' }); if (r.s === 429) bl++; }
-  ok(bl >= 1 && (await call('', 'POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { 'cf-connecting-ip': '200.1.1.3' })).s === 200, 'bloqueio de tentativas é por pessoa (IP real), não trava todo mundo');
+  // Usa X-Forwarded-For (não Cf-Connecting-Ip) pra simular um IP real diferente aqui: desde a
+  // correção da falha de spoofing (clientIp só confia em Cf-Connecting-Ip quando a conexão vem
+  // de verdade do container do túnel Cloudflare), esse cabeçalho sozinho, sem o túnel real, é
+  // ignorado de propósito — então o jeito certo de simular "outro IP de verdade" num teste local
+  // (sem o container) é X-Forwarded-For, igual o nginx-proxy faria com um cliente de verdade.
+  let bl = 0; for (let k = 0; k < 11; k++) { const r = await call('', 'POST', '/login', { username: 'admin', password: 'errada' }, { 'x-forwarded-for': '200.9.9.9' }); if (r.s === 429) bl++; }
+  ok(bl >= 1 && (await call('', 'POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { 'x-forwarded-for': '200.1.1.3' })).s === 200, 'bloqueio de tentativas é por pessoa (IP real), não trava todo mundo');
 
   console.log('Áudio');
   ok((await api('POST', '/ia/whisper/test')).s === 200, 'teste do Whisper');
