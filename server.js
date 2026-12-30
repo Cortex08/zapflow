@@ -12,7 +12,7 @@ import { evo, EvoError } from './lib/evo.js';
 import { sleep, rand, enc, today, tzOffsetMs, normalizePhone, parseContacts } from './lib/util.js';
 import { getInst, setWebhook, remoteState, refreshInstance, applyState, instView, allInstances, sendText, sendMedia, webhookUrl, vigiarSessao, avatarUrl } from './lib/instances.js';
 import { handleWebhook } from './lib/webhook.js';
-import { buscarHistorico } from './lib/historico.js';
+import { buscarHistorico, iniciarCompletarTudo, statusCompletarTudo } from './lib/historico.js';
 import { importar as importarHistoricoArquivo } from './lib/importar_historico.js';
 import * as presenca from './lib/presenca.js';
 import { startWorker, materialize } from './lib/worker.js';
@@ -640,6 +640,14 @@ GET('/api/atendimento/tags', () => at.todasTags());
 // painel do atendimento — só admin (caminho fora de /api/atendimento/* de propósito, para
 // não entrar nas rotas liberadas para atendente em TEAM_RULES)
 GET('/api/equipe/metricas', ({ query }) => at.metricas(Math.min(90, Math.max(1, +query.dias || 30))));
+// "Completar histórico de todas as conversas": igual o botão de 1 conversa só, só que pra
+// todas de uma vez (sem {team:true} → só admin, igual o resto das rotas de manutenção).
+// Sem corpo: começa um job em segundo plano (ou devolve o que já está rodando) — a tela vai
+// consultando o GET abaixo pra mostrar o progresso, porque isso pode levar minutos. Precisa
+// vir ANTES de /api/atendimento/:iid/:phone logo abaixo: senão "historico" seria lido como
+// se fosse um :iid (a primeira rota que bate é que ganha).
+POST('/api/atendimento/historico/completar-tudo', () => iniciarCompletarTudo());
+GET('/api/atendimento/historico/completar-tudo', () => statusCompletarTudo() || {});
 GET('/api/atendimento/:iid/:phone', ({ params, me }) => { getInstAcesso(params.iid, me); return at.detalhe(+params.iid, params.phone); });
 POST('/api/atendimento/:iid/:phone/assumir', ({ params, user, body, me }) => { getInstAcesso(params.iid, me); at.assumir(+params.iid, params.phone, user, !!body.forcar); return at.detalhe(+params.iid, params.phone); });
 POST('/api/atendimento/:iid/:phone/finalizar', async ({ params, body, user, me }) => {

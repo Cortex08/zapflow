@@ -93,6 +93,31 @@ try {
   const depoisMsn = (await (await fetch(`http://127.0.0.1:${MP}/mock/findmessagescalls`, { method: 'POST' })).json()).calls;
   ok(rMsn.d.indisponivel === true && depoisMsn === antesMsn, 'nem chamou a Evolution pro Messenger — só funciona pra WhatsApp mesmo');
 
+  console.log('Completar histórico de TODAS as conversas de uma vez (botão do admin, depois de uma falha tipo a do webhook em 30/dez)');
+  const D = '5511970000012';
+  // 1 mensagem já gravada localmente (chegou certinho pelo webhook) — simula uma conversa que,
+  // durante a falha, perdeu ALGUMAS mensagens mas não todas (a Evolution continua tendo mais).
+  await mock(`/mock/inbound/${name}`, { from: D, text: 'Mensagem que chegou certinho', pushName: 'Diana' });
+  await until(async () => (await api('GET', `/conversations/${inst.id}/${D}`)).d.messages.length === 1);
+  await mock(`/mock/seedhistorico/${name}`, { from: D, pushName: 'Diana', msgs: [
+    { id: 'D1', text: 'Mensagem perdida 1 (Evolution recebeu, o webhook recusou)', fromMe: false, ts: tresSemanas },
+    { id: 'D2', text: 'Mensagem perdida 2', fromMe: true, ts: tresSemanas + 60 },
+  ] });
+  const antesJob = await api('GET', '/atendimento/historico/completar-tudo');
+  ok(!antesJob.d.id || antesJob.d.status !== 'rodando', 'nenhum job rodando antes de começar');
+  const started = await api('POST', '/atendimento/historico/completar-tudo');
+  ok(started.s === 200 && !!started.d.id && started.d.status === 'rodando', 'job começou, em segundo plano');
+  const started2 = await api('POST', '/atendimento/historico/completar-tudo');
+  ok(started2.d.id === started.d.id, 'clicar de novo enquanto já tá rodando não começa um segundo job');
+  let job = started.d;
+  const terminou = await until(async () => { job = (await api('GET', '/atendimento/historico/completar-tudo')).d; return job.status !== 'rodando'; }, 20000);
+  ok(terminou && job.status === 'concluido', `job terminou concluído (status: ${job?.status})`);
+  ok(job.total === 4, `conferiu as 4 conversas de WhatsApp com mensagem local — A, B, C, D (total=${job.total}, não devia contar o Messenger)`);
+  ok(job.verificadas === 4, `verificadas bate com o total (verificadas=${job.verificadas})`);
+  ok(job.novas === 2, `achou as 2 mensagens perdidas da conversa D e nenhuma nova nas A/B/C (já sincronizadas) — novas=${job.novas}`);
+  const thD = await api('GET', `/conversations/${inst.id}/${D}`);
+  ok(thD.d.messages.length === 3, 'conversa D agora tem as 3 mensagens (1 que já tinha + 2 recuperadas), sem precisar abrir ela e clicar uma por uma');
+
   console.log(fails ? `\n${fails} falha(s)` : '\nTUDO OK');
 } catch (e) { console.error('ERRO:', e); fails = 1; }
 finally { for (const p of procs) p.kill(); fs.rmSync(DATA, { recursive: true, force: true }); process.exit(fails ? 1 : 0); }

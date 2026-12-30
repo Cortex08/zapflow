@@ -1179,7 +1179,7 @@ function atDrawList() {
   const chip = S.atAba === 'atendendo'
     ? `<div class="row" style="padding:10px 12px;border-bottom:1px solid var(--edge)"><label class="chip ${meus ? 'on' : ''}"><input type="checkbox" data-act="at-meus" ${meus ? 'checked' : ''}>Só os meus</label><button class="btn sm ghost" data-act="at-ia-todas" style="margin-left:auto" title="Devolve todas as conversas em atendimento para a IA">${ic('bot', 'sm')}Devolver todas à IA</button></div>`
     : S.atAba === 'todas'
-      ? `<div class="row" style="padding:10px 12px;border-bottom:1px solid var(--edge)"><button type="button" class="btn sm ghost" data-act="at-atualizar" style="margin-left:auto" title="Recarrega a lista agora, pra garantir que as conversas e mensagens de hoje apareçam">${ic('refresh', 'sm')}Atualizar lista</button></div>`
+      ? `<div class="row" style="padding:10px 12px;border-bottom:1px solid var(--edge)"><button type="button" class="btn sm ghost" data-act="at-atualizar" style="margin-left:auto" title="Recarrega a lista agora, pra garantir que as conversas e mensagens de hoje apareçam">${ic('refresh', 'sm')}Atualizar lista</button>${S.role === 'admin' ? `<button type="button" class="btn sm ghost" data-act="at-completar-hist-todas" title="Busca na Evolution o que estiver faltando em TODAS as conversas — útil se alguma ficou com contagem de mensagens menor do que deveria">${ic('download', 'sm')}Completar histórico de todas</button>` : ''}</div>`
       : '';
   const vazio = { fila: ['Ninguém esperando', 'Quando a IA pedir corretor, ou se ela estiver desligada, as conversas caem aqui.'], atendendo: ['Nenhum atendimento aberto', 'Clique em Assumir numa conversa da fila.'], ia: ['A IA não está atendendo ninguém', 'Ligue a Atendente IA para ela tocar as conversas novas.'], finalizados: ['Nada finalizado nos últimos 7 dias', ''], todas: ['Nenhuma conversa ainda', 'Quando alguém mandar mensagem, aparece aqui.'] }[S.atAba];
   el.innerHTML = chip + (rows.length ? rows.map(r => `<div class="conv ${S.atSel === atKey(r) ? 'on' : ''}" data-act="at-open" data-id="${esc(atKey(r))}">
@@ -1611,6 +1611,22 @@ Object.assign(ACT, {
       const r = await POST(`/atendimento/${i}/${p}/historico?forcar=1`);
       if (r.indisponivel) toast('Esse canal não tem histórico pra puxar (só WhatsApp)', true);
       else { toast(r.novas ? `${r.novas} mensagem(ns) antiga(s) encontrada(s) e adicionada(s)` : 'Já tinha tudo o que a Evolution tem — se falta mais, pode ser que o WhatsApp nunca sincronizou essas mensagens aqui; veja "Importar histórico antigo"'); if (r.novas) atAfter(); }
+    } finally { e.disabled = false; }
+  }),
+  'at-completar-hist-todas': guard(async e => {
+    if (!confirm('Vai conferir na Evolution, conversa por conversa, se falta alguma mensagem por aqui (pode levar alguns minutos rodando em segundo plano). Começar?')) return;
+    e.disabled = true;
+    try {
+      let r = await POST('/atendimento/historico/completar-tudo');
+      toast('Começou — vou avisar quando terminar.');
+      const bater = () => api('/atendimento/historico/completar-tudo').then(j => {
+        r = j;
+        if (j.status === 'rodando') { setTimeout(bater, 4000); return; }
+        if (j.status === 'erro') toast('Deu erro ao completar o histórico: ' + (j.erro || 'motivo desconhecido'), true);
+        else toast(`Pronto — ${j.verificadas} conversa(s) conferida(s), ${j.novas} mensagem(ns) nova(s) encontrada(s)`);
+        if (j.novas) { atRefresh(); if (S.atSel) atLoad(false); }
+      }).catch(() => setTimeout(bater, 8000));
+      setTimeout(bater, 4000);
     } finally { e.disabled = false; }
   }),
   'at-importar-hist': e => {
