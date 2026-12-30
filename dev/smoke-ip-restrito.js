@@ -48,23 +48,40 @@ try {
   ok((await api('PUT', '/settings', { ip_restrito_on: true, ip_restrito_lista: '' }, { ip: '203.0.113.9' })).s === 400, 'recusa ligar sem nenhum IP na lista');
   ok((await api('PUT', '/settings', { ip_restrito_lista: '200.150.10.5, não-é-ip, 200.150.10.0/24' }, { ip: '203.0.113.9' })).s === 400, 'recusa entrada inválida na lista');
 
+  console.log('Antes de ligar: cria um atendente pra testar a restrição por papel');
+  const criaAtend = await api('POST', '/users', { username: 'atendente.teste', password: 'senha-forte-456', role: 'atendente', nome: 'Atendente Teste' });
+  ok(criaAtend.s === 200, `atendente de teste criado (status=${criaAtend.s})`);
+
   console.log('Liga a restrição com o IP do escritório (203.0.113.9) e uma faixa (203.0.113.16/28)');
   const lig = await api('PUT', '/settings', { ip_restrito_lista: '203.0.113.9\n203.0.113.16/28', ip_restrito_on: true }, { ip: '203.0.113.9' });
   ok(lig.s === 200, `restrição ligada (status=${lig.s})`);
 
-  console.log('Bloqueios e liberações');
-  const semIp = await api('GET', '/settings', undefined, {}); ok(semIp.s === 403, 'sem X-Forwarded-For (IP não bate) → bloqueado');
-  const ipErrado = await api('GET', '/settings', undefined, { ip: '8.8.8.8' }); ok(ipErrado.s === 403, 'IP fora da lista → bloqueado');
-  const ipCerto = await api('GET', '/settings', undefined, { ip: '203.0.113.9' }); ok(ipCerto.s === 200, 'IP exato da lista → liberado');
-  const ipFaixa = await api('GET', '/settings', undefined, { ip: '203.0.113.20' }); ok(ipFaixa.s === 200, 'IP dentro da faixa CIDR (203.0.113.16/28) → liberado');
-  const ipForaFaixa = await api('GET', '/settings', undefined, { ip: '203.0.113.32' }); ok(ipForaFaixa.s === 403, 'IP fora da faixa CIDR → bloqueado');
-  const spoof = await api('GET', '/settings', undefined, { headers: { 'X-Forwarded-For': '203.0.113.9, 8.8.8.8' } }); ok(spoof.s === 403, 'pega sempre o ÚLTIMO IP da lista (o que o proxy acrescentou), não o primeiro (que o cliente pode inventar)');
+  console.log('Admin NUNCA é bloqueado por IP — só atendente fica preso ao escritório');
+  // Pedido de verdade do dono do ZapFlow: ele (admin) precisa conseguir entrar de qualquer
+  // lugar; só a equipe (atendente) fica travada no IP do escritório. A checagem de papel só
+  // dá pra fazer DEPOIS do login (é o token que diz quem é quem) — por isso o teste usa o
+  // token do admin direto, sem X-Forwarded-For nenhum (equivale a vir de qualquer IP aleatório).
+  const adminSemIp = await api('GET', '/settings'); ok(adminSemIp.s === 200, 'admin acessa /settings sem nenhum X-Forwarded-For (IP aleatório)');
+  const adminIpEstranho = await api('GET', '/settings', undefined, { ip: '8.8.8.8' }); ok(adminIpEstranho.s === 200, 'admin acessa de um IP qualquer, fora da lista');
+  const loginAdminFora = await api('POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { ip: '9.9.9.9' });
+  ok(loginAdminFora.s === 200 && loginAdminFora.d.token, 'admin consegue logar de fora do IP liberado');
 
-  console.log('Tela de login também fica bloqueada (foi a opção escolhida)');
-  const loginBloqueado = await api('POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { ip: '9.9.9.9' });
-  ok(loginBloqueado.s === 403, 'login de fora do IP liberado também é bloqueado');
-  const loginOk = await api('POST', '/login', { username: 'admin', password: 'senha-forte-1' }, { ip: '203.0.113.9' });
-  ok(loginOk.s === 200 && loginOk.d.token, 'login do IP liberado continua funcionando');
+  const tokenAtend = (await api('POST', '/login', { username: 'atendente.teste', password: 'senha-forte-456' }, { ip: '203.0.113.9' })).d.token;
+  ok(!!tokenAtend, 'atendente consegue logar de dentro do IP liberado (pra pegar o token de teste)');
+  const loginAtendFora = await api('POST', '/login', { username: 'atendente.teste', password: 'senha-forte-456' }, { ip: '9.9.9.9' });
+  ok(loginAtendFora.s === 403, 'atendente NÃO consegue logar de fora do IP liberado');
+  const atendForaComToken = await api('GET', '/equipe', undefined, { ip: '9.9.9.9', tok: tokenAtend });
+  ok(atendForaComToken.s === 403, 'atendente com token válido, mas de IP de fora, continua bloqueado (não é só o login)');
+  const atendDentro = await api('GET', '/equipe', undefined, { ip: '203.0.113.9', tok: tokenAtend });
+  ok(atendDentro.s === 200, 'atendente de dentro do IP liberado acessa normalmente');
+
+  console.log('Bloqueios e liberações (pro atendente, que é quem a restrição trava de verdade)');
+  const semIp = await api('GET', '/equipe', undefined, { tok: tokenAtend }); ok(semIp.s === 403, 'sem X-Forwarded-For (IP não bate) → bloqueado');
+  const ipErrado = await api('GET', '/equipe', undefined, { ip: '8.8.8.8', tok: tokenAtend }); ok(ipErrado.s === 403, 'IP fora da lista → bloqueado');
+  const ipCerto = await api('GET', '/equipe', undefined, { ip: '203.0.113.9', tok: tokenAtend }); ok(ipCerto.s === 200, 'IP exato da lista → liberado');
+  const ipFaixa = await api('GET', '/equipe', undefined, { ip: '203.0.113.20', tok: tokenAtend }); ok(ipFaixa.s === 200, 'IP dentro da faixa CIDR (203.0.113.16/28) → liberado');
+  const ipForaFaixa = await api('GET', '/equipe', undefined, { ip: '203.0.113.32', tok: tokenAtend }); ok(ipForaFaixa.s === 403, 'IP fora da faixa CIDR → bloqueado');
+  const spoof = await api('GET', '/equipe', undefined, { headers: { 'X-Forwarded-For': '203.0.113.9, 8.8.8.8' }, tok: tokenAtend }); ok(spoof.s === 403, 'pega sempre o ÚLTIMO IP da lista (o que o proxy acrescentou), não o primeiro (que o cliente pode inventar)');
 
   console.log('Rotas que precisam continuar sempre abertas');
   const settingsComToken = await api('GET', '/settings', undefined, { ip: '203.0.113.9' });

@@ -80,6 +80,14 @@ POST('/api/login', async ({ body, ip, remoto }) => {
   if (!u || !checkPass(pass, u.pass)) { failTry(ip); bad('Usuário ou senha incorretos', 401); }
   if (!u.ativo) bad('Este usuário foi desativado. Fale com o administrador.', 403);
   if (remoto && (pass.length < 8 || pass === 'admin123')) bad('Por segurança, para entrar de fora do escritório a senha precisa ter 8+ caracteres. Troque a senha no computador do escritório.', 403);
+  // Restrição de acesso por IP (Configurações): admin nunca é bloqueado; atendente só entra
+  // se o IP bater na lista liberada. Só dá pra saber o papel DEPOIS de validar a senha acima
+  // — por isso o POST /api/login em si sempre passa pelo gate (ver bypassaRestricaoIp), e a
+  // checagem final de verdade é aqui.
+  if ((u.role || 'admin') !== 'admin' && getS('ip_restrito_on') === '1') {
+    const lista = String(getS('ip_restrito_lista') || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+    if (!lista.some(faixa => ipNaFaixa(ip, faixa))) bad('Acesso bloqueado: esse endereço não está liberado para esta empresa.', 403);
+  }
   tries.delete(ip); run('UPDATE users SET last_login=? WHERE id=?', Date.now(), u.id);
   return { token: signToken(u.username), user: u.username, nome: u.nome || u.username, role: u.role || 'admin', avatar_url: u.avatar_url || '' };
 }, { open: true });
@@ -1113,11 +1121,30 @@ function ipNaFaixa(ip, faixa) {
   const mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
   return (toInt(a) & mask) === (toInt(b) & mask);
 }
-// Endereços que continuam acessíveis mesmo com a restrição de IP ligada: a Evolution (webhook)
-// chama sempre pela rede interna do Docker, nunca do IP do escritório; o cadastro de empresa nova
-// é público, por definição; e a landing pública (marketing, domínio principal) não é "o painel"
-// de ninguém — é a mesma pra todo mundo, de fora da empresa inclusive.
-const bypassaRestricaoIp = (p, method, apexPublico) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (apexPublico && (p === '/' || p === '/landing.js'));
+// Endereços que continuam acessíveis mesmo com a restrição de IP ligada, pra todo mundo —
+// não dependem de saber quem é admin ou atendente (isso só dá pra saber depois do login):
+// a Evolution (webhook) chama sempre pela rede interna do Docker, nunca do IP do escritório;
+// o cadastro de empresa nova é público, por definição; a landing pública (marketing, domínio
+// principal) não é "o painel" de ninguém; e a casca do app (telinha "quem está atendendo?" +
+// o próprio login) precisa carregar pra QUALQUER UM poder tentar entrar — é só depois do
+// login que a gente sabe se quem chegou é admin (sem trava nenhuma) ou atendente (preso ao
+// IP: ver a checagem de papel logo abaixo, e o próprio POST /api/login, que faz a checagem
+// final depois de validar a senha).
+const CASCA_DO_APP = new Set(['/', '/app.css', '/app.js', '/qr.js', '/demo.js']);
+const bypassaRestricaoIp = (p, method, apexPublico) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (apexPublico && (p === '/' || p === '/landing.js'))
+  || (!apexPublico && CASCA_DO_APP.has(p) && (method === 'GET' || method === 'HEAD')) || (p === '/api/perfis' && method === 'GET') || (p === '/api/login' && method === 'POST') || (p.startsWith('/avatars/') && (method === 'GET' || method === 'HEAD'));
+// Pro resto (qualquer outra rota autenticada, inclusive /uploads/): resolve o papel de quem tá
+// mandando a requisição a partir do token — admin nunca é bloqueado por IP, de lugar nenhum;
+// atendente só passa se o IP bater na lista liberada (igual antes). Sem token válido nenhum
+// (ninguém logado ainda, ou token velho/inválido), trata como se não fosse admin.
+function ehAdminPeloToken(req, url) {
+  const tok = (req.headers.authorization || '').replace(/^Bearer /, '') || url.searchParams.get('token');
+  if (!tok) return false;
+  const username = verifyToken(tok);
+  if (!username) return false;
+  const u = q1("SELECT role FROM users WHERE username=? AND ativo=1", username);
+  return !!u && (u.role || 'admin') === 'admin';
+}
 
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
@@ -1222,9 +1249,11 @@ const server = http.createServer((req, res) => {
   }
   withCompany(company.id, () => {
     // Restrição de acesso por IP (opcional, por empresa — Configurações). Fica de fora daqui
-    // (não entra nem na tela de login) tudo que não for um dos endereços sempre liberados.
+    // (não entra nem na tela de login) tudo que não for um dos endereços sempre liberados, E
+    // quem não for admin (admin nunca é bloqueado, de lugar nenhum — só atendente fica preso
+    // ao IP liberado).
     if (getS('ip_restrito_on') === '1') {
-      if (!bypassaRestricaoIp(url.pathname, req.method, !!company.__apexPublico)) {
+      if (!bypassaRestricaoIp(url.pathname, req.method, !!company.__apexPublico) && !ehAdminPeloToken(req, url)) {
         const ip = clientIp(req);
         const lista = String(getS('ip_restrito_lista') || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
         if (!lista.some(faixa => ipNaFaixa(ip, faixa))) {
