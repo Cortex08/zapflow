@@ -984,12 +984,24 @@ GET('/api/ig/automations/:id/messages', ({ params, query }) => { const a = need(
 /* ---------- logs, configurações, upload ---------- */
 GET('/api/logs', ({ query }) => q('SELECT * FROM logs ORDER BY id DESC LIMIT ?', Math.min(500, +query.limit || 100)));
 const settingsView = () => { const s = allS(), k = s.evolution_key || '', g = s.google_maps_key || ''; const o = { ...s, evolution_key_set: !!k, evolution_key_hint: k ? '••••' + k.slice(-4) : '', google_maps_key_set: !!g, google_maps_key_hint: g ? '••••' + g.slice(-4) : '', webhook_url: webhookUrl().replace(/k=.*/, 'k=' + s.webhook_secret) }; o.ig_key_set = !!s.ig_key; o.msn_key_set = !!s.msn_key; delete o.ig_key; delete o.msn_key; delete o.secret_key; delete o.evolution_key; delete o.google_maps_key; delete o.jwt_secret; delete o.webhook_secret; delete o.crm_token; for (const k of Object.keys(o)) if (/^(ia_|ollama_|crm_)/.test(k)) delete o[k]; return o; };
-GET('/api/settings', () => settingsView());
+GET('/api/settings', ({ req }) => ({ ...settingsView(), ip_atual: clientIp(req) }));
 const SET_KEYS = ['ig_url', 'msn_url', 'evolution_url', 'public_url', 'default_country', 'timezone', 'optout_keywords', 'optout_reply', 'delay_min', 'delay_max', 'batch_size', 'batch_pause', 'daily_limit', 'window_start', 'window_end', 'assinatura_texto', 'fora_horario_msg', 'pesquisa_msg', 'pesquisa_agradecimento'];
+// Cada linha: um IPv4 sozinho (200.150.10.5) ou faixa CIDR (200.150.10.0/24); IPv6 também passa
+// (bate só por igualdade exata, sem faixa — ver ipNaFaixa).
+const IP_OK = /^((\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?|[0-9a-fA-F:]+)$/;
 PUT('/api/settings', async ({ body }) => {
   const before = getS('evolution_url') + getS('public_url') + getS('evolution_key');
   for (const k of SET_KEYS) if (body[k] !== undefined) { const v = String(body[k]).trim(); if (/^(delay|batch|daily|window)/.test(k) && !/^\d+$/.test(v)) bad(`Valor inválido em ${k}`); setS(k, v); }
   if (body.assinatura_on !== undefined) setS('assinatura_on', body.assinatura_on ? '1' : '0');
+  if (body.ip_restrito_lista !== undefined) {
+    const linhas = String(body.ip_restrito_lista).split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+    for (const l of linhas) if (!IP_OK.test(l)) bad(`IP ou faixa inválida: "${l}" (use algo como 200.150.10.5 ou 200.150.10.0/24)`);
+    setS('ip_restrito_lista', linhas.join('\n'));
+  }
+  if (body.ip_restrito_on !== undefined) {
+    if (body.ip_restrito_on && !String(getS('ip_restrito_lista') || (body.ip_restrito_lista || '')).trim()) bad('Adicione ao menos um IP liberado antes de ligar a restrição (senão ninguém consegue mais entrar, nem você).');
+    setS('ip_restrito_on', body.ip_restrito_on ? '1' : '0');
+  }
   if (body.sla_alerta_min !== undefined) setS('sla_alerta_min', String(Math.max(1, Math.min(180, +body.sla_alerta_min || 15))));
   if (body.distribuicao_on !== undefined) setS('distribuicao_on', body.distribuicao_on ? '1' : '0');
   if (body.fora_horario_on !== undefined) setS('fora_horario_on', body.fora_horario_on ? '1' : '0');
@@ -1062,10 +1074,43 @@ const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', csv: 'text/csv', txt: 'text/plain', zip: 'application/zip' };
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'" };
 
+// IP de quem fez a requisição. O zapflow nunca recebe conexão direta de fora: ou passa pelo
+// nginx-proxy (acesso normal, pelo domínio) — que grava o IP de verdade em X-Forwarded-For,
+// sempre no ÚLTIMO endereço da lista (um cliente mal-intencionado pode inventar um X-Forwarded-For
+// próprio, mas o nginx-proxy sempre ACRESCENTA o IP real dele no final, por isso pegamos o
+// último, nunca o primeiro) — ou pelo túnel de acesso remoto opcional (Cloudflare), que manda o
+// IP de verdade em Cf-Connecting-Ip. Sem nenhum dos dois (ex.: rodando sem Docker, local), cai
+// pro endereço do socket mesmo.
+function clientIp(req) {
+  const cf = req.headers['cf-connecting-ip']; if (cf) return String(cf).trim();
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (xff.length) return xff[xff.length - 1];
+  return String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+}
+/* Restrição de acesso por IP (por empresa, opcional — Configurações). Só aceita IPv4 (sozinho ou
+   em faixa CIDR, tipo 200.150.10.0/24); outra coisa (IPv6, por exemplo) só bate por igualdade
+   exata — sem suporte a faixa CIDR em IPv6 por enquanto. */
+function ipNaFaixa(ip, faixa) {
+  ip = String(ip || '').replace(/^::ffff:/, ''); faixa = String(faixa || '').trim();
+  if (!ip || !faixa) return false;
+  if (!faixa.includes('/')) return ip === faixa;
+  const [base, bitsStr] = faixa.split('/'); const bits = +bitsStr;
+  const a = base.split('.').map(Number), b = ip.split('.').map(Number);
+  if (a.length !== 4 || b.length !== 4 || a.some(Number.isNaN) || b.some(Number.isNaN) || !(bits >= 0 && bits <= 32)) return false;
+  const toInt = o => ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
+  const mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
+  return (toInt(a) & mask) === (toInt(b) & mask);
+}
+// Endereços que continuam acessíveis mesmo com a restrição de IP ligada: a Evolution (webhook)
+// chama sempre pela rede interna do Docker, nunca do IP do escritório; o cadastro de empresa nova
+// é público, por definição; e a landing pública (marketing, domínio principal) não é "o painel"
+// de ninguém — é a mesma pra todo mundo, de fora da empresa inclusive.
+const bypassaRestricaoIp = (p, method) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (p === '/' && currentCompanyId() === DEFAULT_COMPANY_ID);
+
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
   const cf = req.headers['cf-connecting-ip']; const remoto = !!cf;               // veio pelo acesso remoto (Cloudflare Tunnel)
-  const ip = String(cf || req.socket.remoteAddress || '');
+  const ip = clientIp(req);
   for (const [k, v] of Object.entries(HEADERS)) res.setHeader(k, v);
   try {
     if (p === '/webhook/evolution' && req.method === 'POST') {
@@ -1153,7 +1198,22 @@ const server = http.createServer((req, res) => {
   const company = resolveTenant(req.headers.host);
   if (!company) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Empresa não encontrada' })); }
   if (company.status !== 'ativa') { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Esta empresa está desativada' })); }
-  withCompany(company.id, () => handleRequest(req, res));
+  withCompany(company.id, () => {
+    // Restrição de acesso por IP (opcional, por empresa — Configurações). Fica de fora daqui
+    // (não entra nem na tela de login) tudo que não for um dos endereços sempre liberados.
+    if (getS('ip_restrito_on') === '1') {
+      const url = new URL(req.url, 'http://x');
+      if (!bypassaRestricaoIp(url.pathname, req.method)) {
+        const ip = clientIp(req);
+        const lista = String(getS('ip_restrito_lista') || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
+        if (!lista.some(faixa => ipNaFaixa(ip, faixa))) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          return res.end(JSON.stringify({ error: 'Acesso bloqueado: esse endereço não está liberado para esta empresa.' }));
+        }
+      }
+    }
+    handleRequest(req, res);
+  });
 });
 
 /* ---------- rotinas de fundo (todas por empresa — ver lib/tenancy.js:forEachCompany) ---------- */

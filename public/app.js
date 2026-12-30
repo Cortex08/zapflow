@@ -2398,6 +2398,9 @@ PAGES.settings = async () => {
     <div class="sect">Descadastro</div>
     ${f('s_ok', 'Palavras que tiram o contato da lista', s.optout_keywords, 'text', 'Separadas por vírgula. Se o contato responder só com uma delas, deixa de receber disparos.')}
     <div class="field"><label for="s_or">Resposta automática ao descadastrar (opcional)</label><textarea class="in" id="s_or" style="min-height:70px">${esc(s.optout_reply)}</textarea></div>
+    <div class="sect">Restrição de acesso por IP</div>
+    <label class="row nw" style="cursor:pointer"><span class="switch"><input type="checkbox" id="s_ipon" data-meuip="${esc(s.ip_atual || '')}" ${s.ip_restrito_on === '1' ? 'checked' : ''}><span></span></span><span class="grow"><b>Só liberar o acesso para quem estiver nos IPs abaixo</b><div class="hint">Bloqueia TUDO pra quem não estiver num dos IPs liberados — inclusive a tela de login. <b>Atenção:</b> se errar o IP e travar o próprio acesso, só o suporte consegue destravar (não existe "esqueci minha senha" pra isso). Inclua com certeza o seu IP atual (${esc(s.ip_atual || '—')}) antes de ligar.</div></span></label>
+    <div class="field" style="margin-top:4px"><label for="s_iplist">IPs/faixas liberados (um por linha)</label><textarea class="in mono" id="s_iplist" style="min-height:80px" placeholder="200.150.10.5&#10;200.150.10.0/24">${esc(s.ip_restrito_lista)}</textarea><span class="hint">Um IP por linha (ex.: 200.150.10.5) ou uma faixa inteira (ex.: 200.150.10.0/24, libera do .0 ao .255). Seu IP atual, agora: <b>${esc(s.ip_atual || '—')}</b>.</span></div>
     <div><button class="btn pri">Salvar configurações</button></div>
   </form>
   <div class="card stack" id="set-remoto"><h3>${ic('pin', 'sm')}Acesso de fora do escritório</h3><div class="hint">Verificando…</div></div>
@@ -2443,8 +2446,12 @@ AFTER.settings = () => {
   $('#fs').onsubmit = guard(async e => {
     e.preventDefault(); const b = { ig_url: $('#s_igurl').value.trim(), msn_url: $('#s_msnurl').value.trim(), evolution_url: $('#s_url').value.trim(), public_url: $('#s_pub').value.trim(), delay_min: +$('#s_dmin').value, delay_max: +$('#s_dmax').value, batch_size: +$('#s_bs').value, batch_pause: +$('#s_bp').value, window_start: +$('#s_ws').value, window_end: +$('#s_we').value, daily_limit: +$('#s_dl').value, default_country: $('#s_cc').value.trim(), optout_keywords: $('#s_ok').value, optout_reply: $('#s_or').value, assinatura_on: $('#s_asson').checked, assinatura_texto: $('#s_asstxt').value, sla_alerta_min: +$('#s_slamin').value || 15,
       distribuicao_on: $('#s_dison').checked, fora_horario_on: $('#s_fhon').checked, horario_aten_inicio: +$('#s_fhi').value || 0, horario_aten_fim: +$('#s_fhf').value || 24, fora_horario_cooldown_h: +$('#s_fhcd').value || 6, fora_horario_msg: $('#s_fhmsg').value,
-      pesquisa_on: $('#s_pqon').checked, pesquisa_msg: $('#s_pqmsg').value, pesquisa_agradecimento: $('#s_pqok').value };
-    if ($('#s_igkey').value) b.ig_key = $('#s_igkey').value; if ($('#s_msnkey').value) b.msn_key = $('#s_msnkey').value; if ($('#s_key').value) b.evolution_key = $('#s_key').value; if ($('#s_gk').value) b.google_maps_key = $('#s_gk').value; await PUT('/settings', b); toast('Configurações salvas'); render();
+      pesquisa_on: $('#s_pqon').checked, pesquisa_msg: $('#s_pqmsg').value, pesquisa_agradecimento: $('#s_pqok').value,
+      ip_restrito_lista: $('#s_iplist').value };
+    if ($('#s_igkey').value) b.ig_key = $('#s_igkey').value; if ($('#s_msnkey').value) b.msn_key = $('#s_msnkey').value; if ($('#s_key').value) b.evolution_key = $('#s_key').value; if ($('#s_gk').value) b.google_maps_key = $('#s_gk').value;
+    b.ip_restrito_on = $('#s_ipon').checked;
+    if (b.ip_restrito_on && !(await confirmBox('Ligar restrição de acesso por IP?', `A partir de agora, só quem estiver num dos IPs/faixas cadastrados consegue acessar este painel (inclusive a tela de login). Se o seu IP atual (<b>${esc($('#s_ipon').dataset.meuip || '—')}</b>) não estiver na lista, você mesmo vai ficar bloqueado — e só o suporte destrava.`, 'Ligar restrição'))) return;
+    await PUT('/settings', b); toast('Configurações salvas'); render();
   });
   $('#fp').onsubmit = guard(async e => { e.preventDefault(); const r = await POST('/password', { current: $('#p_c').value, next: $('#p_n').value }); if (r.token) { TOKEN = r.token; ls.set('zf_token', TOKEN); connectEvents(); } toast('Senha atualizada'); e.target.reset(); });
 };
