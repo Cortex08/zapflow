@@ -2,7 +2,7 @@
 // colidindo de propósito, já que cada empresa começa seu autoincrement do 1), e confere que
 // nada de uma vaza ou interfere na outra — webhook, tempo real (SSE), worker de campanhas,
 // buscas do Maps e backups.  Uso: node dev/smoke-multiempresa.js
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
@@ -134,6 +134,23 @@ try {
   // que CADA LISTA só enxerga 1 arquivo (o próprio), nunca 2 (o que aconteceria se a pasta fosse
   // compartilhada, mesmo quando os nomes batem por coincidência).
   ok(listaA.lista.length === 1 && listaB.lista.length === 1, `cada empresa vê só o próprio backup na lista (A tem ${listaA.lista.length}, B tem ${listaB.lista.length})`);
+
+  console.log('Índice global da conexão desatualizado/errado (como ficou depois da fantasma de empresa "default") se autocorrige');
+  // Simula o estrago que o bug da empresa fantasma (corrigido no commit 2e6da5e) deixou pra trás:
+  // uma conexão de verdade (instB1, da empresa B) cujo instance_index (mapa global) aponta pra
+  // OUTRA empresa (A) — exatamente como ficava quando a empresa "default" virava fantasma a cada
+  // reinício e o índice, gravado na hora da criação, ficava com o id antigo/errado.
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { getCompanyBySlug, registerInstanceOwner } from ${JSON.stringify(path.join(root, 'lib/tenancy.js'))};
+    const errada = getCompanyBySlug(${JSON.stringify(sigA.d.slug)});
+    registerInstanceOwner(${JSON.stringify(instB1.name)}, errada.id, 'whatsapp');
+  `], { env });
+  await mock(`/mock/inbound/${instB1.name}`, { from: '5511900000077', text: 'Índice errado, mas a mensagem tem que chegar', pushName: 'Cliente Verde 2' });
+  ok(await until(async () => (await apiB('GET', '/conversations')).d.some(c => c.last_text?.includes('Índice errado'))), 'mesmo com o índice apontando pra empresa errada, a mensagem chegou na empresa DONA de verdade (autocorrigido sem reiniciar nada)');
+  await sleep(500);
+  ok(!(await apiA('GET', '/conversations')).d.some(c => c.last_text?.includes('Índice errado')), 'NÃO vazou pra empresa errada (a que o índice old apontava)');
+  await mock(`/mock/inbound/${instB1.name}`, { from: '5511900000078', text: 'Segunda mensagem, já com o índice corrigido', pushName: 'Cliente Verde 2' });
+  ok(await until(async () => (await apiB('GET', '/conversations')).d.some(c => c.last_text?.includes('índice corrigido'))), 'índice já ficou consertado — a próxima mensagem continua chegando certa, sem precisar corrigir de novo');
 
   console.log('Checando se alguma rotina de fundo (worker/instagram/messenger/saúde/disco/backup) quebrou com 2+ empresas');
   ok(!/lib\/(worker|ig|msn|saude|disco|backup|maps|tenancy)\.js/i.test(serverOutput) && !/at\s+\S+\s+\(file:.*lib\//.test(serverOutput), 'nenhum erro/stack trace das rotinas de fundo no log do servidor');

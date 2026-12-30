@@ -1189,11 +1189,28 @@ async function handleRequest(req, res) {
       const rawName = body.instance || body.instanceName || body.data?.instance || body.data?.instanceName;
       const name = typeof rawName === 'string' ? rawName : rawName?.instanceName;
       let companyId = name ? instanceIndexOf(name) : null;
+      // Falha grave corrigida (30/dez/2026): enquanto a empresa "default" virava fantasma a
+      // cada reinício (ver tenancy.js, commit 2e6da5e), toda conexão criada nesse meio tempo
+      // ficou registrada no instance_index apontando pra uma dessas fantasmas — empresa que
+      // existe (não é null), mas está vazia, sem a conexão de verdade nela. A checagem antiga
+      // só confirmava "existe == null?" e, se não fosse null, confiava cegamente; nunca
+      // confirmava que a conexão realmente está lá. Resultado: TODO evento da Evolution (menor
+      // ou maior, inclusive mensagem recebida de verdade) ia pra empresa fantasma errada,
+      // handleWebhook não achava a conexão lá dentro e descartava o evento, pra sempre, em
+      // silêncio — mesmo com o índice "preenchido". Agora sempre confere se a conexão está
+      // mesmo na empresa que o índice aponta; se não estiver (índice velho) ou não tiver índice
+      // nenhum, procura em TODAS as empresas qual é a dona de verdade e já conserta o índice
+      // sozinha — sem precisar reiniciar nada nem mexer a mão no banco.
+      if (name && companyId != null && !withCompany(companyId, () => q1('SELECT 1 FROM instances WHERE name=?', name))) companyId = null;
       if (name && companyId == null) {
-        // conexão criada antes do multi-empresa existir (ou índice perdido): só a empresa
-        // "default" tinha instâncias nessa época — confirma lá e já aproveita pra reindexar.
-        const existsOnDefault = withCompany(DEFAULT_COMPANY_ID, () => q1('SELECT id FROM instances WHERE name=?', name));
-        if (existsOnDefault) { companyId = DEFAULT_COMPANY_ID; registerInstanceOwner(name, DEFAULT_COMPANY_ID, 'whatsapp'); }
+        for (const c of listCompanies()) {
+          if (c.status !== 'ativa') continue;
+          if (withCompany(c.id, () => q1('SELECT 1 FROM instances WHERE name=?', name))) { companyId = c.id; break; }
+        }
+        if (companyId != null) {
+          registerInstanceOwner(name, companyId, 'whatsapp');
+          log('info', 'webhook', `Conexão "${name}" estava com o índice de empresa desatualizado — corrigido sozinho.`);
+        }
       }
       // Sem nome de conexão, ou conexão de nenhuma empresa conhecida: não dá pra saber a chave
       // certa pra conferir. Em vez de aceitar de qualquer jeito (o que deixaria essa rota aberta
