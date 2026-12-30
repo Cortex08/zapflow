@@ -1194,7 +1194,15 @@ async function handleRequest(req, res) {
       withCompany(companyId ?? DEFAULT_COMPANY_ID, () => {
         const k = url.searchParams.get('k') || '', real = getS('webhook_secret');
         if (k.length !== real.length || !crypto.timingSafeEqual(Buffer.from(k), Buffer.from(real))) {
-          logOnce('wh401', 'warn', 'webhook', 'Webhook recusado: a chave não confere. A Evolution está mandando para um endereço/chave antigo — regrave o webhook nas Conexões.');
+          // Falha grave corrigida (30/dez/2026): a única tentativa de regravar o webhook (6s
+          // depois do boot, uma vez só) podia perder a corrida se a Evolution ainda não tivesse
+          // terminado de subir naquele momento — e aí ficava recusando TODA mensagem recebida
+          // (silenciosamente, sem erro nenhum pro dono) até o próximo reinício dar sorte na
+          // corrida. Agora, toda vez que a chave não bate, já tenta regravar o webhook certo
+          // sozinha (em segundo plano, sem atrasar a resposta) — se a Evolution estiver no ar,
+          // a PRÓXIMA mensagem já chega certinha, sem precisar reiniciar nada manualmente.
+          if (name) setWebhook(name).catch(() => {});
+          logOnce('wh401', 'warn', 'webhook', 'Webhook recusado: a chave não confere. A Evolution está mandando para um endereço/chave antigo — regravando sozinha agora.');
           return json(res, 401, { error: 'unauthorized' });
         }
         if (companyId == null) {
@@ -1296,7 +1304,15 @@ server.listen(PORT, () => {
   // restaurado (a chave muda), se o endereço público mudou ou se a instância foi recriada na
   // Evolution, o webhook gravado deixa de valer — e aí as mensagens recebidas param de chegar sem
   // nenhum aviso em lugar nenhum.
-  setTimeout(() => forEachCompany(() => { for (const i of q("SELECT name FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) setWebhook(i.name); }), 6000);
+  // Falha grave corrigida (30/dez/2026): UMA tentativa só, 6s depois do boot, podia perder a
+  // corrida se a Evolution ainda estivesse subindo nesse momento (acontece de vez em quando,
+  // sobretudo logo depois de um deploy) — e aí ficava com o webhook desatualizado até alguém
+  // notar que as mensagens pararam de chegar. Repete em vários instantes (idempotente: regravar
+  // de novo não tem efeito colateral) até cobrir uma subida lenta da Evolution. Some com isso a
+  // regravação automática que agora acontece assim que uma chave errada é recusada (ver
+  // /webhook/evolution acima) — as duas juntas cobrem tanto o boot quanto qualquer falha depois.
+  const regravarWebhooks = () => forEachCompany(() => { for (const i of q("SELECT name FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) setWebhook(i.name); });
+  for (const ms of [6000, 15000, 30000, 60000]) setTimeout(regravarWebhooks, ms);
   // Vigia da sessão do WhatsApp: se a conexão cair 3x em uma hora, o problema é a sessão "zombie"
   // do Baileys (as mensagens param de chegar, mas o painel continua dizendo "conectado").
   // O vigia reinicia a sessão para abrir um socket novo — uma vez pra cada empresa.
