@@ -117,9 +117,13 @@ try {
   ok((await call(admin, 'POST', '/sistema/restaurar', Buffer.from('não sou banco'.repeat(200)), { 'Content-Type': 'application/octet-stream' })).s === 400, 'recusa arquivo que não é backup');
   await api('POST', '/templates', { name: 'DEPOIS', body: 'criado depois do backup' });
   const rr = await call(admin, 'POST', '/sistema/restaurar', buf, { 'Content-Type': 'application/octet-stream' }); ok(rr.s === 200, 'restauração aceita');
-  await new Promise(r => server.on('exit', r)); server = startServer(); await up();
+  // Multi-empresa (dez/2026): restaurar não reinicia mais o processo inteiro (isso derrubaria
+  // TODAS as empresas por causa de uma só) — só o banco desta empresa é fechado e reaberto na
+  // hora, sem precisar derrubar o servidor. Por isso agora é só continuar usando o MESMO login,
+  // sem esperar o processo sair nem subir de novo.
   admin = (await call('', 'POST', '/login', { username: 'admin', password: 'senha-forte-1' })).d.token;
-  const tpls = (await api('GET', '/templates')).d.map(t => t.name); ok(tpls.includes('ANTES') && !tpls.includes('DEPOIS'), 'depois de reiniciar, tudo voltou como estava no backup');
+  ok(await until(async () => (await api('GET', '/templates')).d.map(t => t.name).includes('ANTES')), 'depois da restauração (sem reiniciar o servidor), tudo voltou como estava no backup');
+  const tpls = (await api('GET', '/templates')).d.map(t => t.name); ok(!tpls.includes('DEPOIS'), 'o que foi criado depois do backup não existe mais');
   ok(fs.readdirSync(DATA).some(f => f.startsWith('zapflow-antes-de-restaurar-')), 'o banco anterior foi guardado por segurança');
 } catch (e) { console.error(e); fails++; }
 finally { [...procs, server].forEach(p => p.kill()); fs.rmSync(DATA, { recursive: true, force: true }); console.log(fails ? `\n${fails} falha(s)` : '\nTudo certo ✓'); process.exit(fails ? 1 : 0); }

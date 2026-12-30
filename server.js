@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
-import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, DEFAULT_SLUG, DEFAULT_COMPANY_ID } from './lib/tenancy.js';
+import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, DEFAULT_SLUG, DEFAULT_COMPANY_ID, forEachCompany, forEachCompanyAsync } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
 import { evo, EvoError } from './lib/evo.js';
 import { sleep, rand, enc, today, tzOffsetMs, normalizePhone, parseContacts } from './lib/util.js';
@@ -25,7 +25,7 @@ import { testarWhisper, transcreverBuffer } from './lib/audio.js';
 import { resultados } from './lib/resultados.js';
 import { grupoConfig, testarGrupo, previa, MODELO_PADRAO, VARIAVEIS, exemplo } from './lib/grupo_visitas.js';
 import { clienteConfig, confirmacaoVisita, MODELO_CLIENTE, VARIAVEIS_CLIENTE, textoPosVisita, MODELO_POSVISITA } from './lib/visita_cliente.js';
-import { listarBackups, fazerBackup, arquivoBackup, agendarRestauracao, iniciarBackup, BACKUP_DIR } from './lib/backup.js';
+import { listarBackups, fazerBackup, arquivoBackup, agendarRestauracao, iniciarBackup, backupDirAtual } from './lib/backup.js';
 import { statusRemoto } from './lib/remoto.js';
 import { saudeTodos, avaliar, iniciarSaude, verificar as verificarSaude } from './lib/saude.js';
 import { espacoDisco, vigiarDisco, iniciarDisco } from './lib/disco.js';
@@ -219,13 +219,19 @@ GET('/api/setup/:name', ({ res, params }) => {
 });
 
 /* ---------- grupos de cada chip (WhatsApp) ---------- */
-const groupCache = new Map(); // instance_id -> { at, rows }
+// Multi-empresa: id de instância não é mais único globalmente — sem a empresa na chave, a
+// instância #1 da empresa B via (e o envio a grupos de uma bloqueava/reportava o da outra) os
+// grupos em cache da instância #1 da empresa A. Vazamento real de dado (nomes de grupo, JIDs,
+// donos) corrigido com a mesma chave composta usada no resto do código.
+const groupCache = new Map(); // "empresa:instance_id" -> { at, rows }
+const groupKey = id => `${currentCompanyId()}:${id}`;
 const waInst = id => { const i = need(getInst(id), 'Conexão não encontrada'); if ((i.channel || 'whatsapp') !== 'whatsapp') bad('Grupos existem só no WhatsApp'); if (i.status !== 'open') bad('Esse número não está conectado'); return i; };
 async function fetchGroups(i, force) {
-  const c = groupCache.get(i.id); if (c && !force && Date.now() - c.at < 60e3) return c.rows;
+  const ck = groupKey(i.id);
+  const c = groupCache.get(ck); if (c && !force && Date.now() - c.at < 60e3) return c.rows;
   let d; try { d = await evo('GET', '/group/fetchAllGroups/' + enc(i.name) + '?getParticipants=false', undefined, 60000); } catch (e) { bad(e.message, 502); }
   const rows = (Array.isArray(d) ? d : []).map(g => ({ jid: g.id, name: g.subject || '(sem nome)', size: g.size ?? g.participants?.length ?? 0, owner: String(g.owner || g.subjectOwner || '').split('@')[0], created: g.creation ? (g.creation < 1e12 ? g.creation * 1000 : g.creation) : null, announce: !!g.announce, desc: String(g.desc || '').slice(0, 200) })).filter(g => g.jid && String(g.jid).endsWith('@g.us')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  groupCache.set(i.id, { at: Date.now(), rows }); return rows;
+  groupCache.set(ck, { at: Date.now(), rows }); return rows;
 }
 GET('/api/instances/:id/groups', async ({ params, query }) => { const i = waInst(params.id); const rows = await fetchGroups(i, query.refresh === '1'); return { rows, total: rows.length, members: rows.reduce((a, g) => a + (g.size || 0), 0) }; });
 async function groupMembers(i, jid) {
@@ -249,15 +255,16 @@ let groupSending = new Set();
 POST('/api/instances/:id/groups/send', async ({ params, body }) => {
   const i = waInst(params.id); const text = String(body.text || '').trim(); if (!text) bad('Escreva a mensagem');
   const jids = [...new Set((body.jids || []).map(String).filter(j => j.endsWith('@g.us')))].slice(0, 30); if (!jids.length) bad('Escolha ao menos um grupo');
-  if (groupSending.has(i.id)) bad('Já há um envio a grupos em andamento neste número', 409);
-  const names = new Map((groupCache.get(i.id)?.rows || []).map(g => [g.jid, g.name])); groupSending.add(i.id);
+  const sk = groupKey(i.id);
+  if (groupSending.has(sk)) bad('Já há um envio a grupos em andamento neste número', 409);
+  const names = new Map((groupCache.get(sk)?.rows || []).map(g => [g.jid, g.name])); groupSending.add(sk);
   (async () => { let ok = 0, fail = 0;
     for (let k = 0; k < jids.length; k++) {
       try { await sendText(i.name, jids[k], text, rand(1200, 2500)); ok++; log('info', 'grupos', `${i.label} → ${names.get(jids[k]) || jids[k]}: enviada`); }
       catch (e) { fail++; log('warn', 'grupos', `${i.label} → ${names.get(jids[k]) || jids[k]}: ${e.message}`); }
       if (k < jids.length - 1) await sleep(rand(4000, 9000));
     }
-    log('info', 'grupos', `Envio a grupos (${i.label}) terminou: ${ok} enviadas, ${fail} falhas`); groupSending.delete(i.id);
+    log('info', 'grupos', `Envio a grupos (${i.label}) terminou: ${ok} enviadas, ${fail} falhas`); groupSending.delete(sk);
   })();
   return { started: true, total: jids.length };
 });
@@ -409,7 +416,7 @@ POST('/api/saude/:id/liberar', ({ params }) => { const i = need(getInst(params.i
 POST('/api/saude/:id/limite', ({ params, body }) => { const i = need(getInst(params.id), 'Número não encontrado'); const n = Math.round(+body.limite); if (!(n >= 5 && n <= 2000)) bad('Limite entre 5 e 2000'); run('UPDATE instances SET daily_limit=? WHERE id=?', n, i.id); return avaliar(getInst(i.id)); });
 
 /* ---------- sistema: backup e acesso remoto ---------- */
-GET('/api/sistema/backups', () => ({ pasta: BACKUP_DIR === '/backups' ? 'pasta "backups" dentro da pasta do ZapFlow, no computador' : BACKUP_DIR, lista: listarBackups() }));
+GET('/api/sistema/backups', () => { const dir = backupDirAtual(); return { pasta: dir === '/backups' ? 'pasta "backups" dentro da pasta do ZapFlow, no computador' : dir, lista: listarBackups() }; });
 POST('/api/sistema/backups', () => fazerBackup(true));
 GET('/api/sistema/backups/:nome', ({ res, params }) => {
   const f = need(arquivoBackup(params.nome), 'Backup não encontrado'); const st = fs.statSync(f);
@@ -1069,23 +1076,26 @@ async function handleRequest(req, res) {
       const body = JSON.parse((await readBody(req, 30e6)).toString() || '{}');
       const rawName = body.instance || body.instanceName || body.data?.instance || body.data?.instanceName;
       const name = typeof rawName === 'string' ? rawName : rawName?.instanceName;
-      if (!name) { res.writeHead(200).end('ok'); return; }
-      let companyId = instanceIndexOf(name);
-      if (companyId == null) {
+      let companyId = name ? instanceIndexOf(name) : null;
+      if (name && companyId == null) {
         // conexão criada antes do multi-empresa existir (ou índice perdido): só a empresa
         // "default" tinha instâncias nessa época — confirma lá e já aproveita pra reindexar.
         const existsOnDefault = withCompany(DEFAULT_COMPANY_ID, () => q1('SELECT id FROM instances WHERE name=?', name));
         if (existsOnDefault) { companyId = DEFAULT_COMPANY_ID; registerInstanceOwner(name, DEFAULT_COMPANY_ID, 'whatsapp'); }
       }
-      if (companyId == null) {
-        logOnce('inst:' + name, 'warn', 'webhook', `Chegou evento de uma conexão que o ZapFlow não conhece: "${name}"`);
-        res.writeHead(200).end('ok'); return;
-      }
-      withCompany(companyId, () => {
+      // Sem nome de conexão, ou conexão de nenhuma empresa conhecida: não dá pra saber a chave
+      // certa pra conferir. Em vez de aceitar de qualquer jeito (o que deixaria essa rota aberta
+      // pra qualquer um sem chave nenhuma), confere pela chave da empresa "default" — é o mesmo
+      // comportamento de antes do multi-empresa existir, só que como um fallback.
+      withCompany(companyId ?? DEFAULT_COMPANY_ID, () => {
         const k = url.searchParams.get('k') || '', real = getS('webhook_secret');
         if (k.length !== real.length || !crypto.timingSafeEqual(Buffer.from(k), Buffer.from(real))) {
           logOnce('wh401', 'warn', 'webhook', 'Webhook recusado: a chave não confere. A Evolution está mandando para um endereço/chave antigo — regrave o webhook nas Conexões.');
           return json(res, 401, { error: 'unauthorized' });
+        }
+        if (companyId == null) {
+          if (name) logOnce('inst:' + name, 'warn', 'webhook', `Chegou evento de uma conexão que o ZapFlow não conhece: "${name}"`);
+          res.writeHead(200).end('ok'); return;
         }
         res.writeHead(200).end('ok');
         handleWebhook(body).catch(e => log('error', 'webhook', e.message));
@@ -1146,19 +1156,21 @@ const server = http.createServer((req, res) => {
   withCompany(company.id, () => handleRequest(req, res));
 });
 
-/* ---------- rotinas de fundo ---------- */
-async function poll() { for (const i of q("SELECT * FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) { await refreshInstance(i); } }
+/* ---------- rotinas de fundo (todas por empresa — ver lib/tenancy.js:forEachCompany) ---------- */
+async function pollEmpresa() { for (const i of q("SELECT * FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) { await refreshInstance(i); } }
+async function poll() { await forEachCompanyAsync(pollEmpresa); }
 server.listen(PORT, () => {
   console.log(`\n  ZapFlow ${VERSION} no ar → http://localhost:${PORT}\n  Evolution: ${getS('evolution_url')}   Dados: ${DATA_DIR}\n`);
   recoverJobs(); startWorker(); startIg(); startMsn(); iniciarSaude(); iniciarDisco(); iniciarBackup(); setTimeout(() => poll().catch(() => {}), 4000); setInterval(() => poll().catch(() => {}), 30000);
-  // Re-registra o webhook de todas as conexões. Se o banco do ZapFlow foi restaurado (a chave muda),
-  // se o endereço público mudou ou se a instância foi recriada na Evolution, o webhook gravado
-  // deixa de valer — e aí as mensagens recebidas param de chegar sem nenhum aviso em lugar nenhum.
-  setTimeout(() => { for (const i of q("SELECT name FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) setWebhook(i.name); }, 6000);
+  // Re-registra o webhook de todas as conexões, de cada empresa. Se o banco do ZapFlow foi
+  // restaurado (a chave muda), se o endereço público mudou ou se a instância foi recriada na
+  // Evolution, o webhook gravado deixa de valer — e aí as mensagens recebidas param de chegar sem
+  // nenhum aviso em lugar nenhum.
+  setTimeout(() => forEachCompany(() => { for (const i of q("SELECT name FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) setWebhook(i.name); }), 6000);
   // Vigia da sessão do WhatsApp: se a conexão cair 3x em uma hora, o problema é a sessão "zombie"
   // do Baileys (as mensagens param de chegar, mas o painel continua dizendo "conectado").
-  // O vigia reinicia a sessão para abrir um socket novo.
-  setInterval(() => vigiarSessao().catch(() => {}), 5 * 60e3);
+  // O vigia reinicia a sessão para abrir um socket novo — uma vez pra cada empresa.
+  setInterval(() => forEachCompanyAsync(() => vigiarSessao().catch(() => {})), 5 * 60e3);
 });
 process.on('unhandledRejection', e => log('error', 'processo', String(e?.stack || e)));
 process.on('SIGTERM', () => { server.close(); process.exit(0); });
