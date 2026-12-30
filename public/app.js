@@ -438,8 +438,14 @@ const ackTicks = (m, canal) => {
   return `<span class="ack${dupla ? ' dup' : ''}${lida ? ' read' : ''}" title="${lida ? 'Lida' : dupla ? 'Entregue' : 'Enviada'}">${ic('check', 'sm')}${dupla ? ic('check', 'sm') : ''}</span>`;
 };
 const msgBody = m => {
-  if (m.media_url) {   // anexo ENVIADO (atendente ou IA): foto, áudio ou arquivo
-    const cap = String(m.text || ''), rodape = cap ? `<div>${fmtWA(cap)}</div>` : '', src = upUrl(m.media_url);
+  // anexo ENVIADO (atendente ou IA): foto, áudio ou arquivo. Preferimos sempre a cópia local
+  // (media_id, servida por /api/media/:id) quando existe — é a que o ZapFlow guarda e controla;
+  // media_url (link externo, ex.: foto de imóvel do CRM) só é usada quando não há cópia local
+  // (fotos enviadas antes de dez/2026, ou os poucos casos em que o download da cópia falhou) —
+  // e nesse caso ela pode estar quebrada se o link externo já não existir mais.
+  if (m.media_url || (m.dir === 'out' && m.media_id)) {
+    const cap = String(m.text || ''), rodape = cap ? `<div>${fmtWA(cap)}</div>` : '';
+    const src = m.media_id ? mediaUrl(m.media_id) : upUrl(m.media_url);
     if (m.media_tipo === 'image') return `<img class="fotoMsg" src="${esc(src)}" alt="Foto enviada" loading="lazy">` + rodape;
     if (m.media_tipo === 'audio') return `<audio controls preload="none" src="${esc(src)}" style="max-width:260px;display:block"></audio>` + rodape;
     if (m.media_tipo === 'video') return `<video controls src="${esc(src)}" style="max-width:100%;border-radius:10px;display:block"></video>` + rodape;
