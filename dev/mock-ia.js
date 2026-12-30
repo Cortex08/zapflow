@@ -120,6 +120,13 @@ const srv = http.createServer(async (req, res) => {
         : estado.visao) }, done: true });
     }
     if (body.tools !== undefined && (!Array.isArray(body.tools) || body.tools.length < 1)) return send(res, 400, { error: 'faltou tools' });
+    // 'falha_pos_marcar'/'falha_pos_cancelar': simula o motor caindo justo no round seguinte a um
+    // marcar_visita/cancelar_visita que JÁ TEVE EFEITO DE VERDADE no CRM (o round anterior não
+    // falhou, só esse). Falha só uma vez (depois volta pro normal) — serve pra testar que o
+    // sistema não perde a confirmação de uma ação que já aconteceu de verdade (ver lib/ia.js).
+    { const ultima = body.messages[body.messages.length - 1];
+      if (estado.modo === 'falha_pos_marcar' && ultima?.role === 'tool' && ultima?.tool_name === 'marcar_visita') { estado.modo = 'ok'; return send(res, 500, { error: 'llama-server process has terminated (teste de resiliência)' }); }
+      if (estado.modo === 'falha_pos_cancelar' && ultima?.role === 'tool' && ultima?.tool_name === 'cancelar_visita') { estado.modo = 'ok'; return send(res, 500, { error: 'llama-server process has terminated (teste de resiliência)' }); } }
     calls.lastSystem = body.messages[0]?.content || ''; calls.lastTools = (body.tools || []).map(x => x.function.name);
     calls.lastMessages = (body.messages || []).map(m => ({ role: m.role, content: String(m.content || '').slice(0, 120) }));
     try { calls.historico = (calls.historico || []).concat([{ tools: (body.tools || []).map(x => x.function.name), ultimo: String(body.messages?.[body.messages.length - 1]?.content || '').slice(0, 80),

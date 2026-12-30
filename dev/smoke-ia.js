@@ -286,6 +286,53 @@ try {
   const sil2 = (await api('GET', '/ia')).d.resumo.silencio; ok(sil2.vazio >= 1, `o painel conta a resposta vazia (${sil2.vazio})`);
   await mockEstado('ok');
 
+  console.log('Resiliência: motor cai LOGO DEPOIS de marcar de verdade no CRM (o efeito não pode se perder)');
+  // Falha grave corrigida (30/dez/2026): marcar_visita já tinha gravado de verdade na agenda do
+  // CRM quando o motor falhava no round seguinte (o que pediria o texto de confirmação) — a
+  // exceção subia sem tratamento e a visita ficava "invisível" (cliente sem confirmação, grupo
+  // de corretores sem aviso, sem lembrete). Ver a correção em lib/ia.js (pensarBase).
+  const RES = '5511970000091'; await api('POST', `/ia/conversas/${inst.id}/${RES}/retomar`);
+  await mock(`/mock/inbound/${name}`, { from: RES, text: 'quero visitar a casa 012', pushName: 'Beatriz' });
+  ok(await until(async () => (await sent()).some(m => m.number === RES && /Tenho estes horários/.test(m.text))), 'oferece horários (resiliência)');
+  const agendaRes = await iaLivres(); const hRes = agendaRes.livres[agendaRes.D1][0]?.split(':')[0];
+  ok(!!hRes, `ainda tem horário livre em ${agendaRes.D1} pra testar (${JSON.stringify(agendaRes.livres[agendaRes.D1])})`);
+  await mock(`/mock/inbound/${name}`, { from: RES, text: `dia ${+agendaRes.D1.slice(8)} às ${hRes}h` });
+  if (await until(async () => (await sent()).some(m => m.number === RES && /nome completo/i.test(m.text)), 15000)) {
+    await mockEstado('falha_pos_marcar');   // só agora: a próxima marcar_visita VAI gravar de verdade, e o round seguinte (texto) vai falhar
+    await mock(`/mock/inbound/${name}`, { from: RES, text: 'Beatriz' });
+  }
+  ok(await until(async () => (await sent()).some(m => m.number === RES && /Prontinho|Visita (marcada|confirmada)/i.test(m.text)), 20000), 'mesmo com o motor caindo depois, o cliente recebe a confirmação de verdade (não a mensagem de instabilidade)');
+  if (!(await sent()).some(m => m.number === RES && /Prontinho|Visita/i.test(m.text))) console.error('   >> enviados para RES =', JSON.stringify((await sent()).filter(m => m.number === RES).map(m => m.text)));
+  ok(!(await sent()).some(m => m.number === RES && /instabilidade/i.test(m.text)), 'NÃO manda a mensagem genérica de instabilidade (o efeito real não virou "erro")');
+  const agendaRes2 = await iaLivres(); ok(!(agendaRes2.livres[agendaRes.D1] || []).includes(agendaRes.livres[agendaRes.D1][0]), 'o horário realmente saiu da agenda do CRM (gravou de verdade, não só fingiu)');
+  ok(await until(async () => (await sent()).some(m => m.number === G && /NOVA VISITA MARCADA/.test(m.text) && /Beatriz/.test(m.text))), 'o grupo de corretores foi avisado mesmo com a falha do motor logo depois');
+  await mockEstado('ok');
+
+  console.log('Cancelamento: a confirmação não pode ser trocada por outra coisa (achado do agente de agenda)');
+  // Falha grave corrigida (30/dez/2026): a palavra "visita" em "cancelar minha VISITA" também batia
+  // no regex da "Rede de segurança 0" (força ver_horarios quando o cliente fala em visita e o trace
+  // ainda não tem ver_horarios/marcar_visita) — e como ela só excluía essas duas ferramentas, um
+  // cancelamento JÁ RESOLVIDO nesta mesma mensagem (cancelar_visita/minhas_visitas no trace,
+  // ctx.cancelada setado, visita REALMENTE apagada do CRM) tinha a confirmação "Cancelei sua visita,
+  // tudo bem!" DESCARTADA e trocada por "Tenho estes horários: ...". Em cima disso, comCondicoes()
+  // ainda podia reescrever o texto final pelas condições de locação (depósito/taxa/documentos) por
+  // ver "visita"/"horários" no texto. O cliente nunca ficava sabendo que o cancelamento funcionou.
+  const CAN = '5511970000092'; await api('POST', `/ia/conversas/${inst.id}/${CAN}/retomar`);
+  await mock(`/mock/inbound/${name}`, { from: CAN, text: 'quero visitar a casa 012', pushName: 'Débora' });
+  ok(await until(async () => (await sent()).some(m => m.number === CAN && /Tenho estes horários/.test(m.text))), 'oferece horários (cancelamento)');
+  const agendaCan = await iaLivres(); const hCan = agendaCan.livres[agendaCan.D1][0]?.split(':')[0];
+  ok(!!hCan, `ainda tem horário livre em ${agendaCan.D1} pra testar (${JSON.stringify(agendaCan.livres[agendaCan.D1])})`);
+  await mock(`/mock/inbound/${name}`, { from: CAN, text: `dia ${+agendaCan.D1.slice(8)} às ${hCan}h` });
+  if (await until(async () => (await sent()).some(m => m.number === CAN && /nome completo/i.test(m.text)), 15000)) await mock(`/mock/inbound/${name}`, { from: CAN, text: 'Débora' });
+  ok(await until(async () => (await sent()).some(m => m.number === CAN && /Visita (marcada|confirmada)/i.test(m.text))), 'marcou a visita que vai ser cancelada a seguir');
+  await mock(`/mock/inbound/${name}`, { from: CAN, text: 'quero cancelar minha visita, por favor' });
+  ok(await until(async () => (await sent()).some(m => m.number === CAN && /Cancelei/i.test(m.text)), 20000), 'cliente recebe a confirmação de cancelamento de verdade');
+  const ultimasCan = (await sent()).filter(m => m.number === CAN).slice(-1);
+  if (!ultimasCan.some(m => /Cancelei/i.test(m.text))) console.error('   >> últimas pra CAN =', JSON.stringify((await sent()).filter(m => m.number === CAN).slice(-4).map(m => m.text)));
+  ok(!ultimasCan.some(m => /Tenho estes horários|Dep[óo]sito:/i.test(m.text)), 'NÃO vira oferta de horários nem condições de locação (a rede de segurança/comCondicoes não atropela a confirmação)');
+  ok(!(await api('GET', `/atendimento/${inst.id}/${CAN}`)).d.tags.includes('visita marcada'), 'etiqueta sai ao cancelar (cenário do agente)');
+  ok(await until(async () => (await sent()).some(m => m.number === G && /VISITA CANCELADA/.test(m.text) && /D[ée]bora/.test(m.text))), 'grupo avisado do cancelamento (cenário do agente)');
+
   // pausa de humano: a pergunta do cliente fica guardada e é respondida quando a conversa volta
   const Z = '5511970000012'; await api('POST', `/ia/conversas/${inst.id}/${Z}/retomar`);
   await mock(`/mock/human/${name}`, { to: Z, text: 'Oi, aqui é o Marcos!' });
@@ -352,7 +399,10 @@ try {
   const regs = (await iaCalls()).rpc.slice(rpc0).filter(r => r.fn === 'ia_registrar_interessado');
   ok(regs.some(r => r.body.p_finalidade === 'aluguel' && /PEDIU AVISO/.test(r.body.p_interesse)), 'fica registrado como interessado em ALUGUEL (pra equipe avisar)');
   await api('POST', `/ia/sugestoes/${rMen.d.id}/descartar`);
-  { const dbm = new DatabaseSync(path.join(DATA, 'zapflow.db')); dbm.prepare('INSERT INTO inbox(instance_id,phone,name,direction,text,ts,read) VALUES(?,?,?,?,?,?,1)').run(inst.id, MEN, 'Rose', 'in', 'e no Jardim Varginha tem alguma casa?', Date.now()); dbm.close(); }
+  // dá bairro + valor + cômodos juntos: senão a regra "pergunta o que falta antes de buscar"
+  // (testada em "Simulador" / "Tamanho do imóvel", mais acima) barra a busca antes mesmo de
+  // chegar na pergunta que este teste quer conferir (se a finalidade "ALUGAR" é respeitada)
+  { const dbm = new DatabaseSync(path.join(DATA, 'zapflow.db')); dbm.prepare('INSERT INTO inbox(instance_id,phone,name,direction,text,ts,read) VALUES(?,?,?,?,?,?,1)').run(inst.id, MEN, 'Rose', 'in', 'e no Jardim Varginha, até 1.500, pra 2 cômodos, tem alguma casa?', Date.now()); dbm.close(); }
   const rpc1 = (await iaCalls()).rpc.length;
   const rMen2 = await api('POST', `/atendimento/${inst.id}/${MEN}/sugestao`);
   ok(rMen2.s === 200, 'pergunta seguinte ("tem alguma casa?") vai pra IA normalmente');
