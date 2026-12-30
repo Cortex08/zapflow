@@ -165,7 +165,7 @@
         <a href="#precos">Preços</a>
       </div>
       <div class="navcta">
-        <a class="btn btn-ghost" href="/index.html">Entrar</a>
+        <a class="btn btn-ghost" href="#" data-abrir-entrar>Entrar</a>
         <button type="button" class="btn btn-chrome" data-abrir-cadastro>Criar minha conta</button>
       </div>
     </nav>
@@ -372,7 +372,7 @@
         <span class="logo-mark" style="width:20px;height:20px"><svg viewBox="0 0 32 32" style="width:11px;height:11px"><path d="M18 5L8 18h7l-1 9 10-13h-7z" fill="#050507"/></svg></span>
         ZapFlow
       </div>
-      <div>© 2026 ZapFlow · <a href="/index.html" style="text-decoration:underline">Entrar no painel</a></div>
+      <div>© 2026 ZapFlow · <a href="#" data-abrir-entrar style="text-decoration:underline">Entrar no painel</a></div>
     </div>
   </div>
 </footer>
@@ -400,6 +400,19 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-entrar">
+  <div class="modal-box">
+    <button type="button" class="modal-fechar" data-fechar-entrar aria-label="Fechar">&times;</button>
+    <h3>Entrar</h3>
+    <p class="sub">Cada empresa tem o próprio endereço. Digite o seu (o mesmo que apareceu quando você criou a conta):</p>
+    <div class="modal-erro" id="entrar-erro"></div>
+    <form id="form-entrar">
+      <div class="campo"><label for="e_slug">Endereço da sua empresa</label><div class="row nw" style="align-items:center;gap:6px"><input class="in" id="e_slug" required maxlength="64" placeholder="suaempresa" style="text-align:right"><span class="sub" style="white-space:nowrap">.meuzapflow.tech</span></div></div>
+      <button type="submit" class="btn btn-chrome">Ir para o painel</button>
+    </form>
+  </div>
+</div>
+
 <script>
 (function(){
   var overlay = document.getElementById('modal-cadastro');
@@ -415,6 +428,24 @@
   document.querySelectorAll('[data-abrir-cadastro]').forEach(function(el){ el.addEventListener('click', abrir); });
   document.querySelectorAll('[data-fechar-cadastro]').forEach(function(el){ el.addEventListener('click', fechar); });
   overlay.addEventListener('click', function(e){ if (e.target === overlay) fechar(); });
+
+  // "Entrar": cada empresa tem seu próprio endereço (subdomínio) — aqui só perguntamos
+  // qual é e mandamos pra lá; o login de verdade mora no subdomínio de cada uma, nunca aqui
+  // no domínio principal (que é só a vitrine pública).
+  var overlayE = document.getElementById('modal-entrar');
+  var formE = document.getElementById('form-entrar');
+  var erroE = document.getElementById('entrar-erro');
+  function abrirE(e){ if (e) e.preventDefault(); overlayE.classList.add('aberto'); erroE.classList.remove('mostra'); }
+  function fecharE(){ overlayE.classList.remove('aberto'); }
+  document.querySelectorAll('[data-abrir-entrar]').forEach(function(el){ el.addEventListener('click', abrirE); });
+  document.querySelectorAll('[data-fechar-entrar]').forEach(function(el){ el.addEventListener('click', fecharE); });
+  overlayE.addEventListener('click', function(e){ if (e.target === overlayE) fecharE(); });
+  formE.addEventListener('submit', function(e){
+    e.preventDefault();
+    var slug = document.getElementById('e_slug').value.trim().toLowerCase().replace(/^https?:\/\//, '').split('.')[0].replace(/[^a-z0-9-]/g, '');
+    if (!slug) { erroE.textContent = 'Digite o endereço da sua empresa.'; erroE.classList.add('mostra'); return; }
+    window.location.href = 'https://' + slug + '.meuzapflow.tech/';
+  });
 
   form.addEventListener('submit', function(e){
     e.preventDefault();

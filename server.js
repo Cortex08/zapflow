@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
-import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, DEFAULT_SLUG, DEFAULT_COMPANY_ID, forEachCompany, forEachCompanyAsync } from './lib/tenancy.js';
+import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, renameCompanySlug, DEFAULT_SLUG, DEFAULT_COMPANY_ID, forEachCompany, forEachCompanyAsync } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
 import { evo, EvoError } from './lib/evo.js';
 import { sleep, rand, enc, today, tzOffsetMs, normalizePhone, parseContacts } from './lib/util.js';
@@ -36,13 +36,18 @@ const __dir = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(__dir, 'public');
 const PORT = +process.env.PORT || 3000;
 const VERSION = '1.0.0';
-// Domínio fixo do SaaS (meuzapflow.tech): o apex e "www" mostram a landing/painel da empresa
-// "default" (cliente que já existia antes do multi-empresa); qualquer outro subdomínio
-// (<slug>.meuzapflow.tech) é resolvido pra uma empresa cadastrada — ou 404, se não existir.
+// Domínio fixo do SaaS (meuzapflow.tech): o apex e "www" são a VITRINE PÚBLICA (landing +
+// cadastro de empresa nova) — nunca o painel de nenhuma empresa, nem mesmo da "default"
+// (bug corrigido em dez/2026: até então o apex abria direto no painel dela, então qualquer
+// visitante da vitrine via a tela de login de verdade, com os usuários de verdade, só de
+// clicar em "Entrar"). Cada empresa — "default" incluída, que ganhou um endereço de verdade
+// na migração de lib/tenancy.js — só abre no PRÓPRIO subdomínio (<slug>.meuzapflow.tech).
 const PANEL_DOMAIN = (process.env.PANEL_DOMAIN || 'meuzapflow.tech').toLowerCase();
+const isApexPublico = hostHeader => { const h = String(hostHeader || '').split(':')[0].toLowerCase(); return h === PANEL_DOMAIN || h === 'www.' + PANEL_DOMAIN; };
 function resolveTenant(hostHeader) {
   const host = String(hostHeader || '').split(':')[0].toLowerCase();
-  if (!host || host === PANEL_DOMAIN || host === 'www.' + PANEL_DOMAIN || !host.endsWith('.' + PANEL_DOMAIN)) return getCompanyById(DEFAULT_COMPANY_ID);
+  if (isApexPublico(host)) return { ...getCompanyById(DEFAULT_COMPANY_ID), __apexPublico: true }; // só pra ter ALGUM contexto de empresa (ex.: POST /api/empresas) — nunca abre o painel dela
+  if (!host || !host.endsWith('.' + PANEL_DOMAIN)) return getCompanyById(DEFAULT_COMPANY_ID); // acesso direto (sem Host de verdade — ex.: localhost em teste/dev): segue sendo o painel normal
   const slug = host.slice(0, -(('.' + PANEL_DOMAIN).length));
   return getCompanyBySlug(slug) || null; // subdomínio desconhecido: null (404), nunca cai no default — isolamento também vale pra "empresa não existe"
 }
@@ -983,7 +988,7 @@ GET('/api/ig/automations/:id/messages', ({ params, query }) => { const a = need(
 
 /* ---------- logs, configurações, upload ---------- */
 GET('/api/logs', ({ query }) => q('SELECT * FROM logs ORDER BY id DESC LIMIT ?', Math.min(500, +query.limit || 100)));
-const settingsView = () => { const s = allS(), k = s.evolution_key || '', g = s.google_maps_key || ''; const o = { ...s, evolution_key_set: !!k, evolution_key_hint: k ? '••••' + k.slice(-4) : '', google_maps_key_set: !!g, google_maps_key_hint: g ? '••••' + g.slice(-4) : '', webhook_url: webhookUrl().replace(/k=.*/, 'k=' + s.webhook_secret) }; o.ig_key_set = !!s.ig_key; o.msn_key_set = !!s.msn_key; delete o.ig_key; delete o.msn_key; delete o.secret_key; delete o.evolution_key; delete o.google_maps_key; delete o.jwt_secret; delete o.webhook_secret; delete o.crm_token; for (const k of Object.keys(o)) if (/^(ia_|ollama_|crm_)/.test(k)) delete o[k]; return o; };
+const settingsView = () => { const s = allS(), k = s.evolution_key || '', g = s.google_maps_key || ''; const empresa = getCompanyById(currentCompanyId()); const o = { ...s, evolution_key_set: !!k, evolution_key_hint: k ? '••••' + k.slice(-4) : '', google_maps_key_set: !!g, google_maps_key_hint: g ? '••••' + g.slice(-4) : '', webhook_url: webhookUrl().replace(/k=.*/, 'k=' + s.webhook_secret), meu_slug: empresa.slug, meu_dominio: `${empresa.slug}.${PANEL_DOMAIN}` }; o.ig_key_set = !!s.ig_key; o.msn_key_set = !!s.msn_key; delete o.ig_key; delete o.msn_key; delete o.secret_key; delete o.evolution_key; delete o.google_maps_key; delete o.jwt_secret; delete o.webhook_secret; delete o.crm_token; for (const k of Object.keys(o)) if (/^(ia_|ollama_|crm_)/.test(k)) delete o[k]; return o; };
 GET('/api/settings', ({ req }) => ({ ...settingsView(), ip_atual: clientIp(req) }));
 const SET_KEYS = ['ig_url', 'msn_url', 'evolution_url', 'public_url', 'default_country', 'timezone', 'optout_keywords', 'optout_reply', 'delay_min', 'delay_max', 'batch_size', 'batch_pause', 'daily_limit', 'window_start', 'window_end', 'assinatura_texto', 'fora_horario_msg', 'pesquisa_msg', 'pesquisa_agradecimento'];
 // Cada linha: um IPv4 sozinho (200.150.10.5) ou faixa CIDR (200.150.10.0/24); IPv6 também passa
@@ -1021,6 +1026,13 @@ POST('/api/settings/test', async ({ body }) => {
   const url = String(body.evolution_url || getS('evolution_url')).replace(/\/+$/, ''), key = body.evolution_key || getS('evolution_key');
   let version = ''; try { const r = await fetch(url + '/', { signal: AbortSignal.timeout(10000) }); version = (await r.json())?.version || ''; } catch (e) { bad(`Não foi possível alcançar ${url} (${e.cause?.code || e.message})`, 502); }
   try { const d = await evo('GET', '/instance/fetchInstances', undefined, 15000, { url, key }); return { version, instances: Array.isArray(d) ? d.length : 0 }; } catch (e) { bad(e.message, 502); }
+});
+// Troca o endereço (subdomínio) da própria empresa — ex.: a "default" veio com um endereço
+// gerado a partir do nome dela, e pode trocar por outro aqui se quiser.
+PUT('/api/settings/dominio', ({ body }) => {
+  const desejado = String(body.slug || '').trim(); if (!desejado) bad('Informe o novo endereço');
+  try { renameCompanySlug(currentCompanyId(), desejado); } catch (e) { bad(e.message); }
+  return settingsView();
 });
 const EXT = { jpg: 'image', jpeg: 'image', png: 'image', gif: 'image', webp: 'image', mp4: 'video', mov: 'video', webm: 'video', weba: 'audio', mp3: 'audio', ogg: 'audio', opus: 'audio', m4a: 'audio', wav: 'audio', pdf: 'document', doc: 'document', docx: 'document', xls: 'document', xlsx: 'document', csv: 'document', txt: 'document', zip: 'document' };
 POST('/api/upload', async ({ req }) => {
@@ -1105,7 +1117,7 @@ function ipNaFaixa(ip, faixa) {
 // chama sempre pela rede interna do Docker, nunca do IP do escritório; o cadastro de empresa nova
 // é público, por definição; e a landing pública (marketing, domínio principal) não é "o painel"
 // de ninguém — é a mesma pra todo mundo, de fora da empresa inclusive.
-const bypassaRestricaoIp = (p, method) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (p === '/' && currentCompanyId() === DEFAULT_COMPANY_ID);
+const bypassaRestricaoIp = (p, method, apexPublico) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (p === '/' && apexPublico);
 
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
@@ -1183,7 +1195,7 @@ async function handleRequest(req, res) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Método não permitido' });
     // Landing page de vendas só na raiz do domínio PRINCIPAL (meuzapflow.tech); o subdomínio
     // de cada empresa (<slug>.meuzapflow.tech) abre direto no painel/app (dez/2026).
-    if (p === '/' && currentCompanyId() === DEFAULT_COMPANY_ID) { const l = path.join(PUBLIC, 'landing.html'); res.writeHead(200, { 'Content-Type': MIME.html, 'Cache-Control': 'no-cache' }); fs.createReadStream(l).pipe(res); return; }
+    if (p === '/' && isApexPublico(req.headers.host)) { const l = path.join(PUBLIC, 'landing.html'); res.writeHead(200, { 'Content-Type': MIME.html, 'Cache-Control': 'no-cache' }); fs.createReadStream(l).pipe(res); return; }
     let f = path.normalize(path.join(PUBLIC, p === '/' ? 'index.html' : p));
     if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUBLIC, 'index.html');
     res.writeHead(200, { 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); fs.createReadStream(f).pipe(res);
@@ -1198,12 +1210,19 @@ const server = http.createServer((req, res) => {
   const company = resolveTenant(req.headers.host);
   if (!company) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Empresa não encontrada' })); }
   if (company.status !== 'ativa') { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Esta empresa está desativada' })); }
+  const url = new URL(req.url, 'http://x');
+  // Vitrine pública (apex/www): só a landing e o cadastro de empresa nova — nada de painel,
+  // de ninguém, nem da "default". Qualquer outro caminho aqui é 404 na hora, antes mesmo de
+  // entrar no contexto da empresa (não dá nem pra tentar "adivinhar" rota).
+  if (company.__apexPublico) {
+    const liberado = (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD')) || (url.pathname === '/api/empresas' && req.method === 'POST');
+    if (!liberado) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Página não encontrada. Para entrar, acesse o endereço da sua empresa (ex.: suaempresa.meuzapflow.tech).' })); }
+  }
   withCompany(company.id, () => {
     // Restrição de acesso por IP (opcional, por empresa — Configurações). Fica de fora daqui
     // (não entra nem na tela de login) tudo que não for um dos endereços sempre liberados.
     if (getS('ip_restrito_on') === '1') {
-      const url = new URL(req.url, 'http://x');
-      if (!bypassaRestricaoIp(url.pathname, req.method)) {
+      if (!bypassaRestricaoIp(url.pathname, req.method, !!company.__apexPublico)) {
         const ip = clientIp(req);
         const lista = String(getS('ip_restrito_lista') || '').split(/[\n,]/).map(s => s.trim()).filter(Boolean);
         if (!lista.some(faixa => ipNaFaixa(ip, faixa))) {

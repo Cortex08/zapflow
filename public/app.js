@@ -2366,6 +2366,12 @@ PAGES.settings = async () => {
   const s = S.settings = await api('/settings');
   const f = (id, l, v, t = 'text', h = '') => `<div class="field"><label for="${id}">${l}</label><input class="in" id="${id}" type="${t}" value="${esc(v ?? '')}">${h ? `<span class="hint">${h}</span>` : ''}</div>`;
   return `<div class="stack" style="max-width:860px">
+  <form class="card stack" id="fdom"><h3>${ic('pin', 'sm')}Endereço da sua empresa</h3>
+    <p class="hint" style="margin:0">É por esse endereço que a sua equipe entra no painel. Só quem souber esse link chega até a tela de login — o domínio principal (meuzapflow.tech) é só a vitrine pública, nunca abre o painel de ninguém.</p>
+    <div class="field"><label for="s_slug">Endereço</label><div class="row nw" style="align-items:center;gap:6px"><input class="in" id="s_slug" value="${esc(s.meu_slug)}" maxlength="64" style="text-align:right"><span class="hint" style="white-space:nowrap">.meuzapflow.tech</span></div>
+    <span class="hint">Agora é <b>${esc(s.meu_dominio)}</b>. Se trocar, atualize o favorito/atalho de quem usa o painel — o endereço antigo deixa de funcionar.</span></div>
+    <div><button class="btn pri" type="submit">Salvar endereço</button></div>
+  </form>
   <form class="card stack" id="fs">
     <h3>${ic('bolt', 'sm')}Evolution API</h3>
     <div class="grid2">${f('s_url', 'Endereço da Evolution', s.evolution_url, 'url', 'Com Docker Compose já vem preenchido (http://evolution:8080).')}
@@ -2443,6 +2449,11 @@ AFTER.messenger = () => {
 };
 AFTER.settings = () => {
   setExtras();
+  $('#fdom').onsubmit = guard(async e => {
+    e.preventDefault(); const novo = $('#s_slug').value.trim();
+    if (!(await confirmBox('Trocar o endereço do painel?', `A equipe passa a entrar por <b>${esc(novo)}.meuzapflow.tech</b>. O endereço atual (${esc(S.settings.meu_dominio)}) deixa de funcionar na hora — avise quem usa antes de trocar.`, 'Trocar endereço'))) return;
+    await PUT('/settings/dominio', { slug: novo }); toast('Endereço atualizado'); render();
+  });
   $('#fs').onsubmit = guard(async e => {
     e.preventDefault(); const b = { ig_url: $('#s_igurl').value.trim(), msn_url: $('#s_msnurl').value.trim(), evolution_url: $('#s_url').value.trim(), public_url: $('#s_pub').value.trim(), delay_min: +$('#s_dmin').value, delay_max: +$('#s_dmax').value, batch_size: +$('#s_bs').value, batch_pause: +$('#s_bp').value, window_start: +$('#s_ws').value, window_end: +$('#s_we').value, daily_limit: +$('#s_dl').value, default_country: $('#s_cc').value.trim(), optout_keywords: $('#s_ok').value, optout_reply: $('#s_or').value, assinatura_on: $('#s_asson').checked, assinatura_texto: $('#s_asstxt').value, sla_alerta_min: +$('#s_slamin').value || 15,
       distribuicao_on: $('#s_dison').checked, fora_horario_on: $('#s_fhon').checked, horario_aten_inicio: +$('#s_fhi').value || 0, horario_aten_fim: +$('#s_fhf').value || 24, fora_horario_cooldown_h: +$('#s_fhcd').value || 6, fora_horario_msg: $('#s_fhmsg').value,

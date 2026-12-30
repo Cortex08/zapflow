@@ -1,6 +1,7 @@
 // Teste de ponta a ponta: restrição de acesso por IP (por empresa, opcional, em Configurações).
 // Uso: node dev/smoke-ip-restrito.js
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const MP = 18293, SP = 13213, DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'zfip-'));
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -17,6 +18,15 @@ const api = async (m, p, b, { ip, tok = token, headers: raw } = {}) => {
   return { s: r.status, d: await r.json().catch(() => ({})) };
 };
 async function until(fn, ms = 15000) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(300); } return false; }
+// fetch() não deixa a gente escolher o cabeçalho Host de verdade (precisamos dele pra simular
+// a visita na apex pública meuzapflow.tech sem mexer em DNS) — por isso http.request bruto aqui.
+function rawHost(host, p) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: SP, method: 'GET', path: p, headers: { Host: host } },
+      res => { res.on('data', () => {}); res.on('end', () => resolve({ s: res.statusCode })); });
+    req.on('error', reject); req.end();
+  });
+}
 try {
   await until(async () => (await fetch(`http://127.0.0.1:${SP}/api/health`).catch(() => null))?.ok);
   token = (await api('POST', '/login', { username: 'admin', password: 'senha-forte-1' })).d.token;
@@ -53,8 +63,10 @@ try {
   ok(wh.status !== 403, `webhook da Evolution não é bloqueado pela restrição (status=${wh.status})`);
   const cadastro = await fetch(`http://127.0.0.1:${SP}/api/empresas`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ empresa: 'Empresa Teste IP', email: 'teste-ip@example.com', senha: 'senha-forte-123' }) });
   ok(cadastro.status !== 403, `cadastro de empresa nova não é bloqueado pela restrição (status=${cadastro.status})`);
-  const landing = await fetch(`http://127.0.0.1:${SP}/`);
-  ok(landing.status !== 403, `landing pública (apex) não é bloqueada pela restrição (status=${landing.status})`);
+  // precisa do Host de verdade (meuzapflow.tech, o PANEL_DOMAIN padrão — este teste não troca
+  // essa variável) pra cair no caminho do "apex público" de verdade, igual a visita real seria.
+  const landing = await rawHost('meuzapflow.tech', '/');
+  ok(landing.s !== 403, `landing pública (apex) não é bloqueada pela restrição (status=${landing.s})`);
 
   console.log('Desliga a restrição (sempre a partir do IP liberado)');
   const desl = await api('PUT', '/settings', { ip_restrito_on: false }, { ip: '203.0.113.9' });
