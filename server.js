@@ -1117,7 +1117,7 @@ function ipNaFaixa(ip, faixa) {
 // chama sempre pela rede interna do Docker, nunca do IP do escritório; o cadastro de empresa nova
 // é público, por definição; e a landing pública (marketing, domínio principal) não é "o painel"
 // de ninguém — é a mesma pra todo mundo, de fora da empresa inclusive.
-const bypassaRestricaoIp = (p, method, apexPublico) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (p === '/' && apexPublico);
+const bypassaRestricaoIp = (p, method, apexPublico) => (p === '/webhook/evolution' && method === 'POST') || (p === '/api/empresas' && method === 'POST') || (apexPublico && (p === '/' || p === '/landing.js'));
 
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://x'); const p = url.pathname;
@@ -1211,11 +1211,13 @@ const server = http.createServer((req, res) => {
   if (!company) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Empresa não encontrada' })); }
   if (company.status !== 'ativa') { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Esta empresa está desativada' })); }
   const url = new URL(req.url, 'http://x');
-  // Vitrine pública (apex/www): só a landing e o cadastro de empresa nova — nada de painel,
-  // de ninguém, nem da "default". Qualquer outro caminho aqui é 404 na hora, antes mesmo de
-  // entrar no contexto da empresa (não dá nem pra tentar "adivinhar" rota).
+  // Vitrine pública (apex/www): só a landing, o script dela e o cadastro de empresa nova —
+  // nada de painel, de ninguém, nem da "default". Qualquer outro caminho aqui é 404 na hora,
+  // antes mesmo de entrar no contexto da empresa (não dá nem pra tentar "adivinhar" rota).
+  // O script precisa estar liberado porque o CSP (abaixo, em HEADERS) bloqueia <script> inline
+  // — sem isso o navegador baixa a landing mas não consegue nem carregar o JS dos modais.
   if (company.__apexPublico) {
-    const liberado = (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD')) || (url.pathname === '/api/empresas' && req.method === 'POST');
+    const liberado = (url.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD')) || (url.pathname === '/landing.js' && (req.method === 'GET' || req.method === 'HEAD')) || (url.pathname === '/api/empresas' && req.method === 'POST');
     if (!liberado) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Página não encontrada. Para entrar, acesse o endereço da sua empresa (ex.: suaempresa.meuzapflow.tech).' })); }
   }
   withCompany(company.id, () => {

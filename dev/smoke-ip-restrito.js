@@ -23,7 +23,7 @@ async function until(fn, ms = 15000) { const t = Date.now(); while (Date.now() -
 function rawHost(host, p) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: SP, method: 'GET', path: p, headers: { Host: host } },
-      res => { res.on('data', () => {}); res.on('end', () => resolve({ s: res.statusCode })); });
+      res => { const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({ s: res.statusCode, b: Buffer.concat(chunks).toString() })); });
     req.on('error', reject); req.end();
   });
 }
@@ -33,6 +33,16 @@ try {
 
   console.log('Antes de ligar: ninguém é bloqueado');
   ok((await api('GET', '/settings')).s === 200, 'configurações acessíveis sem restrição nenhuma');
+
+  console.log('Landing pública (apex): JS externo, não bloqueado pelo CSP');
+  // Regressão real que já aconteceu: o JS dos botões "Entrar"/"Criar minha conta" da landing
+  // era inline, e o CSP do servidor (script-src 'self', em HEADERS no server.js) bloqueia
+  // <script> inline sem nenhum aviso visível — o botão simplesmente não fazia nada. A landing
+  // nunca pode voltar a depender de JS inline, e o arquivo externo precisa estar acessível.
+  const landingHtml = await rawHost('meuzapflow.tech', '/');
+  ok(!/<script>[^<]/.test(landingHtml.b), 'landing.html não tem <script> inline (bloqueado pelo CSP)');
+  const landingJsAntes = await rawHost('meuzapflow.tech', '/landing.js');
+  ok(landingJsAntes.s === 200 && landingJsAntes.b.includes('abrirE'), 'landing.js é servido de verdade (contém o JS dos modais)');
 
   console.log('Validações ao salvar');
   ok((await api('PUT', '/settings', { ip_restrito_on: true, ip_restrito_lista: '' }, { ip: '203.0.113.9' })).s === 400, 'recusa ligar sem nenhum IP na lista');
@@ -67,6 +77,13 @@ try {
   // essa variável) pra cair no caminho do "apex público" de verdade, igual a visita real seria.
   const landing = await rawHost('meuzapflow.tech', '/');
   ok(landing.s !== 403, `landing pública (apex) não é bloqueada pela restrição (status=${landing.s})`);
+  // Regressão real que já aconteceu: a landing tinha o JS dos modais ("Entrar"/"Criar minha
+  // conta") inline, e o CSP do servidor (script-src 'self') bloqueia <script> inline sem
+  // avisar o usuário — o botão simplesmente não fazia nada. Por isso o JS vive num arquivo
+  // próprio (/landing.js), que também precisa estar liberado do gate da apex pública e da
+  // própria restrição de IP (testado aqui, já com a restrição ligada).
+  const landingJs = await rawHost('meuzapflow.tech', '/landing.js');
+  ok(landingJs.s !== 403, `script da landing (/landing.js) não é bloqueado pela restrição (status=${landingJs.s})`);
 
   console.log('Desliga a restrição (sempre a partir do IP liberado)');
   const desl = await api('PUT', '/settings', { ip_restrito_on: false }, { ip: '203.0.113.9' });
