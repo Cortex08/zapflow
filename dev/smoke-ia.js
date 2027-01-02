@@ -396,7 +396,8 @@ try {
   ok(/te aviso/i.test(rMen.d.texto || '') && /alugar/i.test(rMen.d.texto || '') && /Varginha/i.test(rMen.d.texto || ''), `"me avisa" vira confirmação de aviso (pra ALUGAR, no bairro dito), não oferta: "${rMen.d.texto}"`);
   ok(!/vende-se|à venda|R\$/i.test(rMen.d.texto || ''), 'não oferece imóvel nenhum (muito menos à venda)');
   // a sugestão ainda não foi enviada, então registrar só acontece no envio? não: é pedido do cliente, registra já
-  const regs = (await iaCalls()).rpc.slice(rpc0).filter(r => r.fn === 'ia_registrar_interessado');
+  // (o registro sai em segundo plano, sem segurar a resposta: espera ele chegar no CRM)
+  let regs = []; await until(async () => (regs = (await iaCalls()).rpc.slice(rpc0).filter(r => r.fn === 'ia_registrar_interessado')).length > 0, 3000);
   ok(regs.some(r => r.body.p_finalidade === 'aluguel' && /PEDIU AVISO/.test(r.body.p_interesse)), 'fica registrado como interessado em ALUGUEL (pra equipe avisar)');
   await api('POST', `/ia/sugestoes/${rMen.d.id}/descartar`);
   // dá bairro + valor + cômodos juntos: senão a regra "pergunta o que falta antes de buscar"

@@ -5,7 +5,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns';
-import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, UPLOAD_DIR, AVATAR_DIR, DATA_DIR } from './lib/db.js';
+import { q, q1, run, tx, getS, setS, numS, allS, checkPass, hashPass, signToken, verifyToken, initCompanyDatabase, pastaUploads, pastaAvatares, pastaMidia, arquivoDa, arquivoDaMidia, ehInfra, donaDoServidor, DATA_DIR } from './lib/db.js';
+import { garantirPublico } from './lib/rede.js';
+import { conferirEmpresas, conferirRestauracao, empresasComConexao } from './lib/integridade.js';
 import { withCompany, currentCompanyId, getCompanyBySlug, getCompanyById, listCompanies, createCompany, registerInstanceOwner, unregisterInstanceOwner, instanceIndexOf, renameCompanySlug, DEFAULT_SLUG, DEFAULT_COMPANY_ID, forEachCompany, forEachCompanyAsync } from './lib/tenancy.js';
 import { addClient, emit, log, logOnce } from './lib/bus.js';
 import { evo, EvoError } from './lib/evo.js';
@@ -96,11 +98,22 @@ POST('/api/login', async ({ body, ip, remoto }) => {
 // Cadastro de empresa nova (SaaS): dá o primeiro login (dono da empresa) e devolve o
 // subdomínio dela (gerado sozinho a partir do nome). Fica aberto na raiz/apex do domínio —
 // é lá que mora a landing page/cadastro, não dentro do painel de nenhuma empresa específica.
-POST('/api/empresas', ({ body }) => {
+// Freio do cadastro: é público e cada empresa criada custa um banco e uma volta a mais em toda
+// rotina de fundo. Sem limite, um robô criaria milhares em minutos e travaria o servidor.
+const cadastros = new Map();
+function freioCadastro(ip) {
+  const t = Date.now(), vale = l => (l || []).filter(x => t - x < 24 * 3600e3);
+  const doIp = vale(cadastros.get(ip)), todos = vale(cadastros.get('*'));
+  if (doIp.length >= 5 || todos.length >= 60) bad('Muitos cadastros em pouco tempo. Tente de novo amanhã.', 429);
+  if (cadastros.size > 5000) cadastros.clear();
+  cadastros.set(ip, [...doIp, t]); cadastros.set('*', [...todos, t]);
+}
+POST('/api/empresas', ({ body, ip }) => {
   const name = String(body.empresa || '').trim(), email = String(body.email || '').trim().toLowerCase(), pass = String(body.senha || '');
   if (!name) bad('Informe o nome da empresa');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) bad('Informe um e-mail válido');
   if (pass.length < 8) bad('A senha precisa ter ao menos 8 caracteres');
+  freioCadastro(ip);
   const c = createCompany({ name, email });
   initCompanyDatabase(c.id, { username: email, password: pass });
   const dominio = `${c.slug}.${PANEL_DOMAIN}`;
@@ -131,13 +144,13 @@ POST('/api/me/avatar', async ({ req, user }) => {
   const ext = AVATAR_EXT[String(req.headers['content-type'] || '').split(';')[0].toLowerCase()];
   if (!ext) bad('Envie uma foto em JPG, PNG ou WEBP');
   const buf = await readBody(req, 4e6); if (!buf.length) bad('Foto vazia');
-  for (const e of Object.values(AVATAR_EXT)) { const f = path.join(AVATAR_DIR, `${user}.${e}`); if (fs.existsSync(f)) try { fs.unlinkSync(f); } catch {} }
-  const url = `/avatars/${user}.${ext}`; fs.writeFileSync(path.join(AVATAR_DIR, `${user}.${ext}`), buf);
+  for (const e of Object.values(AVATAR_EXT)) { const f = arquivoDa(pastaAvatares(), `${user}.${e}`); if (f) try { fs.unlinkSync(f); } catch {} }
+  const url = `/avatars/${user}.${ext}`; fs.writeFileSync(path.join(pastaAvatares(), path.basename(`${user}.${ext}`)), buf);
   run('UPDATE users SET avatar_url=? WHERE username=?', url, user);
   return { avatar_url: url };
 }, { raw: true });
 POST('/api/me/avatar/remover', ({ user }) => {
-  for (const e of Object.values(AVATAR_EXT)) { const f = path.join(AVATAR_DIR, `${user}.${e}`); if (fs.existsSync(f)) try { fs.unlinkSync(f); } catch {} }
+  for (const e of Object.values(AVATAR_EXT)) { const f = arquivoDa(pastaAvatares(), `${user}.${e}`); if (f) try { fs.unlinkSync(f); } catch {} }
   run("UPDATE users SET avatar_url='' WHERE username=?", user); return { ok: true };
 });
 
@@ -187,6 +200,11 @@ POST('/api/instances/sync', async () => {
   const d = await evo('GET', '/instance/fetchInstances').catch(e => bad(e.message, 502)); let imported = 0;
   for (const it of (Array.isArray(d) ? d : [])) {
     const name = it.name || it.instance?.instanceName; if (!name || q1('SELECT id FROM instances WHERE name=?', name)) continue;
+    // A Evolution é uma só para todas as empresas e devolve as conexões de TODO MUNDO. Falha crítica
+    // corrigida (01/jan/2027): isto importava o WhatsApp das outras empresas. Agora: nunca uma que
+    // já é de alguém; e quem não é dono do servidor só traz de volta as que ele mesmo criou.
+    const dono = instanceIndexOf(name);
+    if (empresasComConexao(name).length || (dono != null && dono !== currentCompanyId() && getCompanyById(dono)) || (dono == null && !donaDoServidor())) continue;
     const r = run('INSERT INTO instances(name,label,status,daily_limit,sent_day,created_at) VALUES(?,?,?,?,?,?)', name, name, 'connecting', numS('daily_limit', 200), today(), Date.now());
     registerInstanceOwner(name, currentCompanyId(), 'whatsapp');
     await applyState(getInst(r.id), it.connectionStatus || it.instance?.status); setWebhook(name); imported++;
@@ -439,7 +457,7 @@ GET('/api/sistema/backups/:nome', ({ res, params }) => {
 });
 POST('/api/sistema/restaurar', async ({ req, remoto }) => {
   if (remoto) bad('Por segurança, restaure o backup no computador do escritório.', 403);
-  const buf = await readBody(req, 500e6); try { fazerBackup(true); } catch {} try { agendarRestauracao(buf); } catch (e) { bad(e.message); }
+  const buf = await readBody(req, 500e6); try { fazerBackup(true); } catch {} try { agendarRestauracao(buf); conferirRestauracao(); } catch (e) { bad(e.message); }
   return { ok: true };
 }, { raw: true });
 GET('/api/sistema/remoto', ({ remoto }) => statusRemoto().then(r => ({ ...r, voce_esta_fora: !!remoto })));
@@ -725,15 +743,16 @@ POST('/api/send', async ({ body, user }) => {
 /* ---------- IA (atendente local com Ollama) ---------- */
 const iaWrap = async fn => { try { return await fn(); } catch (e) { if (e instanceof ia.IaError) bad(e.message, 502); throw e; } };
 const iaView = () => { const s = allS(), o = {}; for (const k of ia.IA_KEYS) o[k] = s[k] ?? ''; const t = s.crm_token || ''; o.crm_token_set = !!t; o.crm_token_hint = t ? '••••' + t.slice(-4) : '';
-  const k = s.ia_api_key || ''; o.ia_api_key_set = !!k; o.ia_api_key_hint = k ? '••••' + k.slice(-4) : ''; o.resumo = ia.resumoIa(); o.motor = ia.statusMotor(); return o; };
+  const k = s.ia_api_key || ''; o.ia_api_key_set = !!k; o.ia_api_key_hint = k ? '••••' + k.slice(-4) : ''; o.resumo = ia.resumoIa(); o.motor = ia.statusMotor(); o.dona_do_servidor = donaDoServidor(); return o; };
 GET('/api/ia', () => iaView());
 // "Estudo": a IA aprende com as conversas dos atendentes (lib/estudo.js)
 GET('/api/ia/estudo', () => estudo.info());
 POST('/api/ia/estudo/agora', () => iaWrap(async () => estudo.comecar('manual')));
 PUT('/api/ia/estudo', ({ body }) => estudo.salvarTexto(body.texto));
 POST('/api/ia/estudo/versao/:id', ({ params }) => iaWrap(async () => estudo.voltarVersao(+params.id)));
-PUT('/api/ia', ({ body }) => {
-  for (const k of ia.IA_KEYS) if (body[k] !== undefined) {
+PUT('/api/ia', async ({ body }) => {
+  for (const k of ['crm_url', 'ia_api_url']) if (body[k]) await garantirPublico(body[k]).catch(e => bad(e.message));
+  for (const k of ia.IA_KEYS) if (body[k] !== undefined && (!ehInfra(k) || donaDoServidor())) {
     let v = String(body[k]).trim();
     if (k === 'ia_enabled') v = body[k] === true || v === '1' || v === 'true' ? '1' : '0';
     if (k === 'ia_mode') v = v === 'auto' ? 'auto' : 'copiloto';
@@ -764,7 +783,7 @@ POST('/api/ia/locacao/pdf', async ({ req }) => {
   emit({ type: 'ia' });
   return r;
 }, { raw: true });
-POST('/api/ia/ollama/pull', ({ body }) => { const n = String(body.model || getS('ollama_model')).trim(); if (!/^[\w.:/-]{2,80}$/.test(n)) bad('Nome de modelo inválido'); ia.pullModel(n); return { ok: true }; });
+POST('/api/ia/ollama/pull', ({ body }) => { soDonaDoServidor(); const n = String(body.model || getS('ollama_model')).trim(); if (!/^[\w.:/-]{2,80}$/.test(n)) bad('Nome de modelo inválido'); ia.pullModel(n); return { ok: true }; });
 POST('/api/ia/crm/test', () => iaWrap(async () => { const r = await ia.testCrm(); await ia.conhecimento(true); return { ...r, ...ia.conhecimentoInfo() }; }));
 POST('/api/ia/nuvem/test', () => iaWrap(() => ia.testarNuvem()));
 POST('/api/ia/local/test', () => iaWrap(() => ia.testarLocal()));
@@ -774,7 +793,6 @@ POST('/api/ia/whisper/test', async () => { const r = await testarWhisper(); if (
    O simulador conversa com a IA de verdade (CRM real), mas nada sai no WhatsApp.
    Com anexo, o caminho é o mesmo do WhatsApp: a FOTO vai para a visão da IA, o ÁUDIO
    para o Whisper e o ARQUIVO entra como documento — assim o teste vale como teste. */
-const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const anexoDe = body => {
   const a = body && body.anexo;
   if (!a || !a.base64) return null;
@@ -797,8 +815,7 @@ POST('/api/ia/simular', async ({ req }) => iaWrap(async () => {
     const ext = an.tipo === 'foto' ? (/\.png$/i.test(an.nome) ? 'png' : /webp/i.test(an.mime) ? 'webp' : 'jpg')
       : an.tipo === 'audio' ? (/mp4|m4a/i.test(an.mime) ? 'm4a' : /mpeg|mp3/i.test(an.mime) ? 'mp3' : 'ogg')
       : (path.extname(an.nome).replace(/[^.\w]/g, '') || 'bin').slice(0, 6);
-    fs.mkdirSync(MEDIA_DIR, { recursive: true });
-    const arq = path.join(MEDIA_DIR, `sim-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`);
+    const arq = path.join(pastaMidia(), `sim-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`);
     fs.writeFileSync(arq, an.buf);
     const r = run('INSERT INTO media(instance_id,phone,path,mimetype,origem,ts,visto,external_id) VALUES(?,?,?,?,?,?,0,?)',
       null, '5500000000000', arq, an.mime || 'application/octet-stream', 'simulador', Date.now(), null);
@@ -864,7 +881,7 @@ POST('/api/visitas-cliente/previa-pos', ({ body }) => ({ texto: vcPreviaPos(Stri
 POST('/api/ia/simular/limpar', () => {
   const ms = q("SELECT id, path FROM media WHERE origem='simulador'");
   let n = 0;
-  for (const m of ms) { try { if (m.path && fs.existsSync(m.path)) fs.unlinkSync(m.path); } catch {} n++; }
+  for (const m of ms) { try { const f = arquivoDaMidia(m); if (f) fs.unlinkSync(f); } catch {} n++; }
   try { run("DELETE FROM media WHERE origem='simulador'"); } catch {}
   log('info', 'ia', `Simulador limpo: ${n} arquivo(s) de teste apagado(s)`);
   return { ok: true, apagados: n };
@@ -872,21 +889,24 @@ POST('/api/ia/simular/limpar', () => {
 /* Mostra a foto que o cliente mandou (a imagem fica no disco, o painel só precisa do arquivo) */
 GET('/api/media/:id', ({ params, res }) => {
   const m = q1('SELECT * FROM media WHERE id=?', +params.id);
-  if (!m || !m.path || !fs.existsSync(m.path)) bad('Foto não encontrada', 404);
-  res.writeHead(200, { 'Content-Type': m.mimetype || 'image/jpeg', 'Cache-Control': 'private, max-age=600' });
-  fs.createReadStream(m.path).pipe(res); return RAW;
+  // o caminho vem do banco, e o banco pode ter sido "restaurado" de um arquivo enviado: só vale o
+  // NOME do arquivo, dentro da pasta de mídia desta empresa (arquivoDaMidia)
+  const f = arquivoDaMidia(m); if (!f) bad('Foto não encontrada', 404);
+  const mime = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+(;.*)?|video\/[\w.+-]+)$/i.test(m.mimetype || '') ? m.mimetype : 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=600' });
+  fs.createReadStream(f).pipe(res); return RAW;
 });
 /* Transcreve sob pedido o áudio que o cliente mandou (botão "Transcrever áudio" no painel).
    Se já tinha transcrito automaticamente (Whisper configurado), devolve o texto que já
    existe em vez de gastar o Whisper de novo. */
 POST('/api/media/:id/transcrever', async ({ params }) => {
   const m = q1('SELECT * FROM media WHERE id=?', +params.id);
-  if (!m || !m.path || !fs.existsSync(m.path)) bad('Áudio não encontrado', 404);
+  const f = arquivoDaMidia(m); if (!f) bad('Áudio não encontrado', 404);
   if (!/^audio\//i.test(m.mimetype || '')) bad('Isso não é um áudio');
   const linha = q1("SELECT text FROM inbox WHERE media_id=? AND direction='in'", m.id);
   if (linha && /^🎤\s*/.test(linha.text || '')) return { texto: linha.text.replace(/^🎤\s*/, '').trim() };
   if (!getS('whisper_url')) bad('Transcrição de áudio não está configurada (defina o endereço do Whisper nas Configurações)');
-  let texto; try { texto = await transcreverBuffer(fs.readFileSync(m.path), m.mimetype); } catch (e) { bad('Não consegui falar com o Whisper: ' + e.message, 502); }
+  let texto; try { texto = await transcreverBuffer(fs.readFileSync(f), m.mimetype); } catch (e) { bad('Não consegui falar com o Whisper: ' + e.message, 502); }
   if (!texto) bad('Não consegui entender o que foi dito nesse áudio');
   try { run("UPDATE inbox SET text=? WHERE media_id=? AND direction='in'", '🎤 ' + texto, m.id); emit({ type: 'inbox' }); } catch {}
   return { texto };
@@ -1005,7 +1025,8 @@ GET('/api/ig/automations/:id/messages', ({ params, query }) => { const a = need(
 
 /* ---------- logs, configurações, upload ---------- */
 GET('/api/logs', ({ query }) => q('SELECT * FROM logs ORDER BY id DESC LIMIT ?', Math.min(500, +query.limit || 100)));
-const settingsView = () => { const s = allS(), k = s.evolution_key || '', g = s.google_maps_key || ''; const empresa = getCompanyById(currentCompanyId()); const o = { ...s, evolution_key_set: !!k, evolution_key_hint: k ? '••••' + k.slice(-4) : '', google_maps_key_set: !!g, google_maps_key_hint: g ? '••••' + g.slice(-4) : '', webhook_url: webhookUrl().replace(/k=.*/, 'k=' + s.webhook_secret), meu_slug: empresa.slug, meu_dominio: `${empresa.slug}.${PANEL_DOMAIN}` }; o.ig_key_set = !!s.ig_key; o.msn_key_set = !!s.msn_key; delete o.ig_key; delete o.msn_key; delete o.secret_key; delete o.evolution_key; delete o.google_maps_key; delete o.jwt_secret; delete o.webhook_secret; delete o.crm_token; for (const k of Object.keys(o)) if (/^(ia_|ollama_|crm_)/.test(k)) delete o[k]; return o; };
+const soDonaDoServidor = () => { if (!donaDoServidor()) bad('Isso é configurado por quem administra o servidor.', 403); };
+const settingsView = () => { const s = allS(), k = s.evolution_key || '', g = s.google_maps_key || ''; const empresa = getCompanyById(currentCompanyId()); const o = { ...s, evolution_key_set: !!k, evolution_key_hint: k ? '••••' + k.slice(-4) : '', google_maps_key_set: !!g, google_maps_key_hint: g ? '••••' + g.slice(-4) : '', webhook_url: webhookUrl().replace(/k=.*/, 'k=' + s.webhook_secret), meu_slug: empresa.slug, meu_dominio: `${empresa.slug}.${PANEL_DOMAIN}`, dona_do_servidor: donaDoServidor() }; o.ig_key_set = !!s.ig_key; o.msn_key_set = !!s.msn_key; delete o.ig_key; delete o.msn_key; delete o.secret_key; delete o.evolution_key; delete o.google_maps_key; delete o.jwt_secret; delete o.webhook_secret; delete o.crm_token; for (const k of Object.keys(o)) if (/^(ia_|ollama_|crm_)/.test(k)) delete o[k]; return o; };
 GET('/api/settings', ({ req }) => ({ ...settingsView(), ip_atual: clientIp(req) }));
 const SET_KEYS = ['ig_url', 'msn_url', 'evolution_url', 'public_url', 'default_country', 'timezone', 'optout_keywords', 'optout_reply', 'delay_min', 'delay_max', 'batch_size', 'batch_pause', 'daily_limit', 'window_start', 'window_end', 'assinatura_texto', 'fora_horario_msg', 'pesquisa_msg', 'pesquisa_agradecimento'];
 // Cada linha: um IPv4 sozinho (200.150.10.5) ou faixa CIDR (200.150.10.0/24); IPv6 também passa
@@ -1013,7 +1034,7 @@ const SET_KEYS = ['ig_url', 'msn_url', 'evolution_url', 'public_url', 'default_c
 const IP_OK = /^((\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?|[0-9a-fA-F:]+)$/;
 PUT('/api/settings', async ({ body }) => {
   const before = getS('evolution_url') + getS('public_url') + getS('evolution_key');
-  for (const k of SET_KEYS) if (body[k] !== undefined) { const v = String(body[k]).trim(); if (/^(delay|batch|daily|window)/.test(k) && !/^\d+$/.test(v)) bad(`Valor inválido em ${k}`); setS(k, v); }
+  for (const k of SET_KEYS) if (body[k] !== undefined && (!ehInfra(k) || donaDoServidor())) { const v = String(body[k]).trim(); if (/^(delay|batch|daily|window)/.test(k) && !/^\d+$/.test(v)) bad(`Valor inválido em ${k}`); setS(k, v); }
   if (body.assinatura_on !== undefined) setS('assinatura_on', body.assinatura_on ? '1' : '0');
   if (body.ip_restrito_lista !== undefined) {
     const linhas = String(body.ip_restrito_lista).split(/[\n,]/).map(s => s.trim()).filter(Boolean);
@@ -1032,14 +1053,15 @@ PUT('/api/settings', async ({ body }) => {
   if (body.horario_aten_fim !== undefined) setS('horario_aten_fim', String(Math.max(1, Math.min(24, Number.isFinite(+body.horario_aten_fim) ? +body.horario_aten_fim : 20))));
   if (body.fora_horario_cooldown_h !== undefined) setS('fora_horario_cooldown_h', String(Math.max(1, Math.min(72, Number.isFinite(+body.fora_horario_cooldown_h) ? +body.fora_horario_cooldown_h : 6))));
   if (body.pesquisa_on !== undefined) setS('pesquisa_on', body.pesquisa_on ? '1' : '0');
-  if (body.evolution_key) setS('evolution_key', String(body.evolution_key).trim());
-  if (body.ig_key) setS('ig_key', String(body.ig_key).trim());
-  if (body.msn_key) setS('msn_key', String(body.msn_key).trim());
+  if (body.evolution_key && donaDoServidor()) setS('evolution_key', String(body.evolution_key).trim());
+  if (body.ig_key && donaDoServidor()) setS('ig_key', String(body.ig_key).trim());
+  if (body.msn_key && donaDoServidor()) setS('msn_key', String(body.msn_key).trim());
   if (body.google_maps_key) setS('google_maps_key', String(body.google_maps_key).trim());
   if (before !== getS('evolution_url') + getS('public_url') + getS('evolution_key')) for (const i of q('SELECT name FROM instances')) setWebhook(i.name);
   return settingsView();
 });
 POST('/api/settings/test', async ({ body }) => {
+  soDonaDoServidor();   // mandava a chave da Evolution para o endereço que viesse no pedido
   const url = String(body.evolution_url || getS('evolution_url')).replace(/\/+$/, ''), key = body.evolution_key || getS('evolution_key');
   let version = ''; try { const r = await fetch(url + '/', { signal: AbortSignal.timeout(10000) }); version = (await r.json())?.version || ''; } catch (e) { bad(`Não foi possível alcançar ${url} (${e.cause?.code || e.message})`, 502); }
   try { const d = await evo('GET', '/instance/fetchInstances', undefined, 15000, { url, key }); return { version, instances: Array.isArray(d) ? d.length : 0 }; } catch (e) { bad(e.message, 502); }
@@ -1056,7 +1078,7 @@ POST('/api/upload', async ({ req }) => {
   const name = path.basename(decodeURIComponent(String(req.headers['x-filename'] || 'arquivo'))).replace(/[^\w.\- ]+/g, '_').slice(-80) || 'arquivo';
   const ext = name.split('.').pop().toLowerCase(); if (!EXT[ext]) bad('Tipo de arquivo não permitido');
   const buf = await readBody(req, 64e6); if (!buf.length) bad('Arquivo vazio');
-  const file = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`; fs.writeFileSync(path.join(UPLOAD_DIR, file), buf);
+  const file = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`; fs.writeFileSync(path.join(pastaUploads(), file), buf);
   return { url: '/uploads/' + file, type: EXT[ext], name, mimetype: String(req.headers['content-type'] || 'application/octet-stream').split(';')[0] };
 }, { raw: true });
 
@@ -1242,18 +1264,18 @@ async function handleRequest(req, res) {
     // foto de perfil: diferente do /uploads (conversa, privado), essa é servida SEM login —
     // precisa aparecer na telinha "quem está atendendo?" antes da pessoa entrar.
     if (p.startsWith('/avatars/') && (req.method === 'GET' || req.method === 'HEAD')) {
-      const f = path.join(AVATAR_DIR, path.basename(decodeURIComponent(p.slice('/avatars/'.length))));
-      if (!f.startsWith(AVATAR_DIR) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return json(res, 404, { error: 'Não encontrado' });
+      const f = arquivoDa(pastaAvatares(), decodeURIComponent(p.slice('/avatars/'.length)));
+      if (!f) return json(res, 404, { error: 'Não encontrado' });
       res.writeHead(200, { 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'public, max-age=300' });
       if (req.method === 'HEAD') return res.end(); fs.createReadStream(f).pipe(res); return;
     }
-    // arquivo enviado pela equipe/IA (foto, áudio, documento) — guardado em UPLOAD_DIR, fora da pasta pública,
+    // arquivo enviado pela equipe/IA (foto, áudio, documento) — guardado na pasta de uploads da empresa, fora da pasta pública,
     // e servido aqui só pra quem está logado (mesmo esquema do /api/media/:id, token na querystring porque é
     // usado em <img>/<audio>/<a>, que não mandam cabeçalho Authorization).
     if (p.startsWith('/uploads/') && (req.method === 'GET' || req.method === 'HEAD')) {
       if (!verifyToken(url.searchParams.get('token') || '')) return json(res, 401, { error: 'Não autorizado' });
-      const f = path.join(UPLOAD_DIR, path.basename(decodeURIComponent(p.slice('/uploads/'.length))));
-      if (!f.startsWith(UPLOAD_DIR) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) return json(res, 404, { error: 'Arquivo não encontrado' });
+      const f = arquivoDa(pastaUploads(), decodeURIComponent(p.slice('/uploads/'.length)));
+      if (!f) return json(res, 404, { error: 'Arquivo não encontrado' });
       res.writeHead(200, { 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' });
       if (req.method === 'HEAD') return res.end(); fs.createReadStream(f).pipe(res); return;
     }
@@ -1287,10 +1309,12 @@ async function handleRequest(req, res) {
 }
 
 const server = http.createServer((req, res) => {
+  // Falha corrigida (01/jan/2027): um pedido com endereço inválido ("GET //") lançava erro aqui,
+  // fora de qualquer try, e derrubava o sistema de TODAS as empresas. Nem precisava de login.
+  let url; try { url = new URL(req.url, 'http://x'); decodeURIComponent(url.pathname); } catch { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end('{"error":"Endereço inválido"}'); }
   const company = resolveTenant(req.headers.host);
   if (!company) { res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Empresa não encontrada' })); }
   if (company.status !== 'ativa') { res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'Esta empresa está desativada' })); }
-  const url = new URL(req.url, 'http://x');
   // Vitrine pública (apex/www): só a landing, o script dela e o cadastro de empresa nova —
   // nada de painel, de ninguém, nem da "default". Qualquer outro caminho aqui é 404 na hora,
   // antes mesmo de entrar no contexto da empresa (não dá nem pra tentar "adivinhar" rota).
@@ -1322,6 +1346,7 @@ const server = http.createServer((req, res) => {
 /* ---------- rotinas de fundo (todas por empresa — ver lib/tenancy.js:forEachCompany) ---------- */
 async function pollEmpresa() { for (const i of q("SELECT * FROM instances WHERE COALESCE(channel,'whatsapp')='whatsapp'")) { await refreshInstance(i); } }
 async function poll() { await forEachCompanyAsync(pollEmpresa); }
+conferirEmpresas();
 server.listen(PORT, () => {
   console.log(`\n  ZapFlow ${VERSION} no ar → http://localhost:${PORT}\n  Evolution: ${getS('evolution_url')}   Dados: ${DATA_DIR}\n`);
   recoverJobs(); startWorker(); startIg(); startMsn(); iniciarSaude(); iniciarDisco(); iniciarBackup(); setTimeout(() => poll().catch(() => {}), 4000); setInterval(() => poll().catch(() => {}), 30000);
@@ -1344,4 +1369,12 @@ server.listen(PORT, () => {
   setInterval(() => forEachCompanyAsync(() => vigiarSessao().catch(() => {})), 5 * 60e3);
 });
 process.on('unhandledRejection', e => log('error', 'processo', String(e?.stack || e)));
+// Um erro solto não pode derrubar o atendimento de todas as empresas. Registra e segue; se virar
+// enxurrada é porque o processo não está bem, aí sim sai e o Docker sobe um novo.
+let erros = [];
+process.on('uncaughtException', e => {
+  const t = Date.now(); erros = [...erros.filter(x => t - x < 60e3), t];
+  try { log('error', 'processo', 'Erro não tratado: ' + String(e?.stack || e)); } catch { console.error(e); }
+  if (erros.length > 30 || ['EADDRINUSE', 'EACCES', 'ERR_SERVER_ALREADY_LISTEN'].includes(e?.code)) process.exit(1);
+});
 process.on('SIGTERM', () => { server.close(); process.exit(0); });

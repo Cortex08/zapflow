@@ -1921,7 +1921,7 @@ const IA_VIEW = {
     <div class="card stack" id="vccard"><h3>${ic('chat', 'sm')}Visitas — o que o cliente recebe</h3><div class="hint">Carregando…</div></div>
     <div class="card stack"><h3>${ic('chat', 'sm')}Áudios</h3>
       <label class="row nw" style="cursor:pointer"><span class="switch"><input type="checkbox" id="ia_au" ${c.audio_transcrever !== '0' ? 'checked' : ''}><span></span></span><span class="grow"><b>Entender áudios</b><div class="hint">Os áudios que os clientes mandam são transcritos na própria máquina (Whisper) e aparecem como 🎤 texto nas conversas. A ${esc(c.ia_nome || 'IA')} responde normalmente.</div></span></label>
-      <div class="grid2">${f('ia_wurl', 'Endereço do Whisper', c.whisper_url, 'url', 'Com Docker Compose: http://whisper:9000')}<div class="field"><label>&nbsp;</label><div class="row"><button type="button" class="btn" data-act="ia-whisper">${ic('refresh', 'sm')}Testar</button><span id="ia-wres" class="hint"></span></div></div></div></div>
+      <div class="grid2" ${c.dona_do_servidor === false ? 'hidden' : ''}>${f('ia_wurl', 'Endereço do Whisper', c.whisper_url, 'url', 'Com Docker Compose: http://whisper:9000')}<div class="field"><label>&nbsp;</label><div class="row"><button type="button" class="btn" data-act="ia-whisper">${ic('refresh', 'sm')}Testar</button><span id="ia-wres" class="hint"></span></div></div></div></div>
     <div class="card stack"><h3>${ic('dash', 'sm')}Motor da IA</h3>
       <div style="background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 14px">
         <div style="font:600 11px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-bottom:6px">Respondendo agora</div>
@@ -1937,8 +1937,8 @@ const IA_VIEW = {
         <div class="row"><button type="button" class="btn" data-act="ia-nuvem">${ic('refresh', 'sm')}Testar nuvem</button><span id="ia-nres" class="hint"></span></div>
         <label class="row nw" style="cursor:pointer;align-items:flex-start"><span class="switch"><input type="checkbox" id="ia_sonuvem" ${c.ia_so_nuvem === '1' ? 'checked' : ''}><span></span></span><span class="grow"><b>Usar SÓ a IA da nuvem</b><br><span class="hint">Se a nuvem falhar, a Estela não responde com a IA deste computador: a conversa passa direto para um corretor da equipe.</span></span></label>
         <span class="hint">${c.ia_so_nuvem === '1' ? '🔒 <b>Ligado.</b> A IA local está desligada como reserva. Se a nuvem cair, o cliente recebe um aviso e um corretor assume — a resposta fraca do modelo local nunca sai.' : 'Desligado: hoje, se a nuvem falhar, a Estela responde usando a IA deste computador (mais fraca, e às vezes não segue as regras).'}</span></div>
-      <div class="grid2">${f('ia_ourl', 'Endereço do Ollama (IA local)', c.ollama_url, 'url', 'Com Docker Compose: http://ollama:11434')}${f('ia_model', 'Modelo local', c.ollama_model, 'text', 'qwen2.5:3b é o que cabe nesta máquina com velocidade aceitável.')}</div>
-      <div class="row"><button type="button" class="btn" data-act="ia-ollama">${ic('refresh', 'sm')}Testar Ollama</button><button type="button" class="btn" data-act="ia-local">${ic('cpu', 'sm')}Testar IA local</button><button type="button" class="btn ghost" data-act="ia-pull">${ic('download', 'sm')}Baixar modelo</button><span id="ia-ores" class="hint"></span></div></div>
+      <div class="grid2" ${c.dona_do_servidor === false ? 'hidden' : ''}>${f('ia_ourl', 'Endereço do Ollama (IA local)', c.ollama_url, 'url', 'Com Docker Compose: http://ollama:11434')}${f('ia_model', 'Modelo local', c.ollama_model, 'text', 'qwen2.5:3b é o que cabe nesta máquina com velocidade aceitável.')}</div>
+      <div class="row" ${c.dona_do_servidor === false ? 'hidden' : ''}><button type="button" class="btn" data-act="ia-ollama">${ic('refresh', 'sm')}Testar Ollama</button><button type="button" class="btn" data-act="ia-local">${ic('cpu', 'sm')}Testar IA local</button><button type="button" class="btn ghost" data-act="ia-pull">${ic('download', 'sm')}Baixar modelo</button><span id="ia-ores" class="hint"></span></div></div>
     <div class="card stack"><h3>${ic('shield', 'sm')}CRM (imóveis)</h3>
       <div class="grid2">${f('ia_curl', 'Endereço do CRM (Supabase)', c.crm_url, 'url')}${f('ia_ckey', 'Chave pública', c.crm_key)}</div>
       ${f('ia_ctok', 'Token da IA', '', 'password', c.crm_token_set ? 'Token salvo (' + esc(c.crm_token_hint) + '). Deixe vazio para manter.' : 'Obrigatório. É o token que libera as funções da IA no CRM.')}
@@ -2389,12 +2389,13 @@ PAGES.settings = async () => {
     <div><button class="btn pri" type="submit">Salvar endereço</button></div>
   </form>
   <form class="card stack" id="fs">
+    <div class="stack" ${s.dona_do_servidor === false ? 'hidden' : ''}>
     <h3>${ic('bolt', 'sm')}Evolution API</h3>
     <div class="grid2">${f('s_url', 'Endereço da Evolution', s.evolution_url, 'url', 'Com Docker Compose já vem preenchido (http://evolution:8080).')}
     ${f('s_key', 'Chave da API (apikey)', '', 'password', s.evolution_key_set ? 'Chave salva (' + esc(s.evolution_key_hint) + '). Deixe vazio para manter.' : 'Obrigatória.')}</div>
     ${f('s_pub', 'Endereço deste sistema, visto pela Evolution', s.public_url, 'url', 'Usado para a Evolution avisar sobre QR code, conexão e respostas.')}
     <div class="field"><label>URL do webhook</label><div class="row nw"><input class="in mono" readonly value="${esc(s.webhook_url)}"><button type="button" class="btn icon" data-act="copy" data-id="${esc(s.webhook_url)}" aria-label="Copiar">${ic('copy', 'sm')}</button></div></div>
-    <div class="row"><button type="button" class="btn" data-act="set-test">${ic('refresh', 'sm')}Testar conexão</button><span id="set-res" class="hint"></span></div>
+    <div class="row"><button type="button" class="btn" data-act="set-test">${ic('refresh', 'sm')}Testar conexão</button><span id="set-res" class="hint"></span></div></div>
     <div class="sect">Atendimento</div>
     <label class="row nw" style="cursor:pointer"><span class="switch"><input type="checkbox" id="s_asson" ${s.assinatura_on === '1' ? 'checked' : ''}><span></span></span><span class="grow"><b>Assinar as respostas com o nome de quem atendeu</b><div class="hint">No fim de cada resposta digitada no painel (WhatsApp, Instagram e Messenger), acrescenta quem respondeu — o cliente passa a saber que fala com uma pessoa. Não entra na IA, na mensagem automática nem no simulador.</div></span></label>
     <div class="grid2" style="margin-top:4px">${f('s_asstxt', 'Texto da assinatura', s.assinatura_texto, 'text', 'Use {nome} onde deve entrar o nome de quem respondeu (o nome cadastrado em Equipe).')}
@@ -2408,13 +2409,14 @@ PAGES.settings = async () => {
     <div class="sect">Google Maps (buscar empresas)</div>
     <div class="grid2">${f('s_gk', 'Chave da API do Google', '', 'password', s.google_maps_key_set ? 'Chave salva (' + esc(s.google_maps_key_hint) + '). Deixe vazio para manter.' : 'Google Cloud → ative “Places API (New)” e o faturamento → Credenciais → Chave de API.')}
     <div class="field"><label>&nbsp;</label><div class="row"><button type="button" class="btn" data-act="maps-test">${ic('pin', 'sm')}Testar chave</button><span id="gk-res" class="hint"></span></div></div></div>
+    <div class="stack" ${s.dona_do_servidor === false ? 'hidden' : ''}>
     <div class="sect">Instagram (não oficial)</div>
     <div class="grid2">${f('s_igurl', 'Endereço do serviço do Instagram', s.ig_url, 'url', 'Com Docker Compose já vem preenchido (http://ig:8090).')}
     ${f('s_igkey', 'Chave do serviço (IG_API_KEY)', '', 'password', s.ig_key_set ? 'Chave salva. Deixe vazio para manter.' : 'Opcional, mas recomendada. Precisa ser a mesma do serviço.')}</div>
     <div class="row"><button type="button" class="btn" data-act="ig-test">${ic('insta', 'sm')}Testar serviço</button><span id="ig-res" class="hint"></span></div>
     <div class="sect">Messenger (não oficial)</div>
     <div class="grid2">${f('s_msnurl', 'Endereço do serviço do Messenger', s.msn_url, 'url', 'Com Docker Compose já vem preenchido (http://msn:8091).')}
-    ${f('s_msnkey', 'Chave do serviço (MSN_API_KEY)', '', 'password', s.msn_key_set ? 'Chave salva. Deixe vazio para manter.' : 'Opcional. Precisa ser a mesma do serviço (no .env).')}</div>
+    ${f('s_msnkey', 'Chave do serviço (MSN_API_KEY)', '', 'password', s.msn_key_set ? 'Chave salva. Deixe vazio para manter.' : 'Opcional. Precisa ser a mesma do serviço (no .env).')}</div></div>
     <div class="sect">Padrões das campanhas</div>
     <div class="grid4" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${f('s_dmin', 'Intervalo mín. (s)', s.delay_min, 'number')}${f('s_dmax', 'Intervalo máx. (s)', s.delay_max, 'number')}${f('s_bs', 'Pausa a cada (msgs)', s.batch_size, 'number')}${f('s_bp', 'Duração da pausa (s)', s.batch_pause, 'number')}${f('s_ws', 'Início do envio (h)', s.window_start, 'number')}${f('s_we', 'Fim do envio (h)', s.window_end, 'number')}${f('s_dl', 'Limite diário por número', s.daily_limit, 'number')}${f('s_cc', 'Código do país', s.default_country)}</div>
     <div class="sect">Descadastro</div>
